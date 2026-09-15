@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+from dataclasses import replace
 
 import numpy as np
 import torch
@@ -21,11 +22,24 @@ import torch.optim as optim
 from sklearn.metrics import classification_report, confusion_matrix
 from torch.utils.data import DataLoader, TensorDataset
 
-from eeg_gnn.config import DATA_DIR, LOCS_FILE, TrainConfig, get_device, next_run_id
+from eeg_gnn.config import (
+    DATA_DIR,
+    LOCS_FILE,
+    TrainConfig,
+    apply_thesis_hyperparams,
+    get_device,
+    next_run_id,
+    scheduler_kind,
+)
 from eeg_gnn.data import load_seed_de
 from eeg_gnn.graph import get_knn_adjacency_matrix
 from eeg_gnn.models import build_model
 from eeg_gnn.training import FocalLoss, evaluate, train_model_with_interrupt
+from eeg_gnn.training.fold_normalization import (
+    NORM_ARMS,
+    causal_running_zscore,
+    train_stats_zscore,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +47,32 @@ CLASS_NAMES = ["Negative", "Neutral", "Positive"]
 
 
 # --- CLI ---------------------------------------------------------------------
-def parse_args(argv: list[str] | None = None) -> TrainConfig:
-    """Parse command-line flags into a :class:`TrainConfig`."""
+def parse_subject_spec(spec: str, num_subjects: int) -> list[int]:
+    """Parse a subject spec like ``"4-15"`` or ``"4,5,6,10-12"`` into a sorted list.
+
+    Raises ``ValueError`` if any id falls outside ``[1, num_subjects]``.
+    """
+    subjects: set[int] = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if "-" in part:
+            start, end = part.split("-", 1)
+            subjects.update(range(int(start), int(end) + 1))
+        else:
+            subjects.add(int(part))
+    invalid = sorted(s for s in subjects if not (1 <= s <= num_subjects))
+    if invalid:
+        raise ValueError(f"--subjects contains out-of-range ids {invalid}; "
+                          f"valid range is 1-{num_subjects}")
+    return sorted(subjects)
+
+
+def parse_args(argv: list[str] | None = None) -> tuple[TrainConfig, list[int] | None, int | None]:
+    """Parse command-line flags into a :class:`TrainConfig`, plus the optional
+    LOSO subject subset and run-id override used to resume a partially-completed
+    sweep (e.g. after a crash or an interrupted run) without redoing already-
+    completed folds.
+    """
     p = argparse.ArgumentParser(description="Train an EEG-GNN for emotion recognition.")
     p.add_argument("--mode", choices=["sub_dep", "sub_indep"], default="sub_indep",
                    help="sub_indep = LOSO, sub_dep = Session-Holdout")
@@ -50,13 +88,40 @@ def parse_args(argv: list[str] | None = None) -> TrainConfig:
     p.add_argument("--val_fraction", type=float, default=0.15,
                    help="Session-Holdout: fraction of training trials held out for selection")
     p.add_argument("--seed", type=int, default=42, help="RNG seed for the run")
+    p.add_argument("--norm", choices=list(NORM_ARMS), default="full_session",
+                   help="LOSO normalisation scope: full_session (per-subject incl. the "
+                        "held-out subject; transductive), train_only, or causal")
+    p.add_argument("--patience", type=int, default=None,
+                   help="Early-stopping patience override (default: config value)")
+    p.add_argument("--epochs", type=int, default=None,
+                   help="Epoch-count override (default: config value)")
+    p.add_argument("--log_heldout_per_epoch", action="store_true", default=False,
+                   help="LOSO diagnostic: log held-out accuracy every epoch for "
+                        "post-hoc checkpoint-rule analysis (never used for selection)")
+    p.add_argument("--no_evolution", dest="save_evolution", action="store_false",
+                   default=True, help="Skip writing evolution_history.npy")
+    p.add_argument("--subjects", type=str, default=None,
+                   help="LOSO only: train only these subject ids, e.g. '4-15' or "
+                        "'4,5,6'. The final aggregate still covers all subjects, so "
+                        "this is for resuming a sweep, not for a permanent subset.")
+    p.add_argument("--run_id", type=int, default=None,
+                   help="Reuse an existing Attempt_<run_id> folder instead of "
+                        "starting a new one -- pair with --subjects to resume.")
     a = p.parse_args(argv)
-    return TrainConfig(
+    cfg = TrainConfig(
         mode=a.mode, window_size=a.window_size, model_type=a.model_type,
         in_features=a.in_features, use_se=a.use_se, use_doubling=a.use_doubling,
         max_parallel=a.max_parallel, val_subjects=a.val_subjects,
-        val_fraction=a.val_fraction, seed=a.seed,
+        val_fraction=a.val_fraction, seed=a.seed, norm=a.norm,
+        log_heldout_per_epoch=a.log_heldout_per_epoch, save_evolution=a.save_evolution,
     )
+    cfg = apply_thesis_hyperparams(cfg)
+    if a.patience is not None:
+        cfg = replace(cfg, patience=a.patience)
+    if a.epochs is not None:
+        cfg = replace(cfg, epochs=a.epochs)
+    subjects = parse_subject_spec(a.subjects, cfg.num_subjects) if a.subjects else None
+    return cfg, subjects, a.run_id
 
 
 # --- Shared training helpers -------------------------------------------------
@@ -75,6 +140,20 @@ def build_optimizer(model: nn.Module, cfg: TrainConfig) -> optim.Optimizer:
         ],
         lr=cfg.learning_rate,
     )
+
+
+def build_scheduler(optimizer: optim.Optimizer, cfg: TrainConfig):
+    """Construct the LR scheduler the thesis used for this configuration.
+
+    See :func:`eeg_gnn.config.scheduler_kind` for which (mode, model, window)
+    maps to which scheduler.
+    """
+    kind = scheduler_kind(cfg)
+    if kind == "plateau":
+        return optim.lr_scheduler.ReduceLROnPlateau(optimizer)
+    if kind == "cosine":
+        return optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg.epochs, eta_min=1e-6)
+    return optim.lr_scheduler.OneCycleLR(optimizer, max_lr=cfg.learning_rate, total_steps=cfg.epochs)
 
 
 def seed_everything(seed: int) -> None:
@@ -112,7 +191,8 @@ def make_loaders(X, y, sub, train_mask, test_mask, batch_size, device=None, val_
 
 # --- LOSO (sub_indep) --------------------------------------------------------
 def run_single_subject_fold(subject_id, cfg, X_full, y_full, sub_full,
-                            base_edge_index, run_id, model_name):
+                            base_edge_index, run_id, model_name,
+                            sessions_full=None, trials_full=None):
     """Train and evaluate one LOSO fold (held-out ``subject_id``) in its own process."""
     torch.set_num_threads(2)
     num_gpus = torch.cuda.device_count()
@@ -142,9 +222,26 @@ def run_single_subject_fold(subject_id, cfg, X_full, y_full, sub_full,
         logger.warning("[fold %d] too few subjects to carve a validation split; "
                        "best-epoch selection will leak.", subject_id)
 
+    # Normalisation arms other than full_session are fitted here, on the fold's
+    # training subjects only (validation and held-out subjects excluded). main()
+    # loads unnormalised features for these arms.
+    X_fold = X_full
+    if cfg.norm == "train_only":
+        X_fold = torch.from_numpy(train_stats_zscore(X_full.numpy(), train_mask.numpy()))
+    elif cfg.norm == "causal":
+        if sessions_full is None or trials_full is None:
+            raise ValueError("norm='causal' needs sessions_full and trials_full")
+        X_fold = torch.from_numpy(causal_running_zscore(
+            X_full.numpy(), sub_full.numpy(), sessions_full.numpy(), trials_full.numpy(),
+            train_mask.numpy()))
+    elif cfg.norm != "full_session":
+        raise ValueError(f"unknown norm {cfg.norm!r}; expected one of {NORM_ARMS}")
+    logger.info("[fold %d] normalisation arm: %s", subject_id, cfg.norm)
+
     train_loader, val_loader, test_loader = make_loaders(
-        X_full, y_full, sub_full, train_mask, test_mask, cfg.batch_size, val_mask=val_mask
+        X_fold, y_full, sub_full, train_mask, test_mask, cfg.batch_size, val_mask=val_mask
     )
+    heldout_groups = sessions_full[test_mask].numpy() if sessions_full is not None else None
 
     model = build_model(cfg.model_type, cfg.in_features, base_edge_index, device,
                         num_nodes=cfg.num_nodes, num_classes=cfg.num_classes,
@@ -152,7 +249,7 @@ def run_single_subject_fold(subject_id, cfg, X_full, y_full, sub_full,
                         use_se=cfg.use_se, use_doubling=cfg.use_doubling,
                         num_subjects=cfg.num_subjects)
     optimizer = build_optimizer(model, cfg)
-    scheduler = optim.lr_scheduler.OneCycleLR(optimizer, max_lr=cfg.learning_rate, total_steps=cfg.epochs)
+    scheduler = build_scheduler(optimizer, cfg)
     criterion = FocalLoss(alpha=torch.tensor([1.2, 1.1, 0.9]).to(device), gamma=2.0)
 
     run_name = f"Attempt_{run_id}_LOSO_Parallel"
@@ -169,30 +266,45 @@ def run_single_subject_fold(subject_id, cfg, X_full, y_full, sub_full,
         subject_tag=f"Subject_{subject_id}",
         base_edge_index=base_edge_index.to(device),
         evaluate_fn=evaluate, hyperparams=cfg.to_dict(), in_features=cfg.in_features,
+        patience=cfg.patience,
         final_preds_path=os.path.join(results_dir, f"final_test_preds_sub{subject_id}.npy"),
+        log_heldout_per_epoch=cfg.log_heldout_per_epoch, heldout_groups=heldout_groups,
+        save_evolution=cfg.save_evolution,
     )
 
 
-def run_loso(cfg: TrainConfig, bundle, base_edge_index, run_id, model_name):
-    """Run all LOSO folds in parallel chunks, then aggregate from disk."""
+def run_loso(cfg: TrainConfig, bundle, base_edge_index, run_id, model_name, subjects=None):
+    """Run LOSO folds in parallel chunks, then aggregate from disk.
+
+    ``subjects`` restricts which folds THIS invocation trains -- e.g. to resume
+    a partially-completed sweep into the same ``run_id`` without redoing
+    already-finished folds. The final aggregate always covers all
+    ``cfg.num_subjects``, so folds completed by a prior invocation are included
+    and any fold still missing is correctly flagged rather than silently
+    dropped.
+    """
     X = torch.tensor(bundle.X, dtype=torch.float32).share_memory_()
     y = torch.tensor(bundle.y, dtype=torch.long).share_memory_()
     sub = torch.tensor(bundle.subjects, dtype=torch.long).share_memory_()
+    sessions = torch.tensor(bundle.sessions, dtype=torch.long).share_memory_()
+    trials = torch.tensor(bundle.trials, dtype=torch.long).share_memory_()
     base_edge_index = base_edge_index.share_memory_()
 
-    subjects = list(range(1, cfg.num_subjects + 1))
-    for i in range(0, len(subjects), cfg.max_parallel):
-        chunk = subjects[i : i + cfg.max_parallel]
+    all_subjects = list(range(1, cfg.num_subjects + 1))
+    train_subjects = subjects if subjects is not None else all_subjects
+    for i in range(0, len(train_subjects), cfg.max_parallel):
+        chunk = train_subjects[i : i + cfg.max_parallel]
         logger.info("Starting LOSO chunk: %s", chunk)
         procs = [mp.Process(target=run_single_subject_fold,
-                            args=(s, cfg, X, y, sub, base_edge_index, run_id, model_name))
+                            args=(s, cfg, X, y, sub, base_edge_index, run_id, model_name,
+                                  sessions, trials))
                  for s in chunk]
         for p in procs:
             p.start()
         for p in procs:
             p.join()
 
-    _aggregate_loso(cfg, subjects, run_id, model_name)
+    _aggregate_loso(cfg, all_subjects, run_id, model_name)
 
 
 def _aggregate_loso(cfg, subjects, run_id, model_name):
@@ -299,7 +411,7 @@ def run_session_holdout(cfg: TrainConfig, bundle, base_edge_index, run_id, model
                         use_se=cfg.use_se, use_doubling=cfg.use_doubling,
                         num_subjects=cfg.num_subjects)
     optimizer = build_optimizer(model, cfg)
-    scheduler = optim.lr_scheduler.OneCycleLR(optimizer, max_lr=cfg.learning_rate, total_steps=cfg.epochs)
+    scheduler = build_scheduler(optimizer, cfg)
     criterion = nn.CrossEntropyLoss(
         weight=torch.tensor([1.2, 0.9, 1.0]).to(device), label_smoothing=0.1
     )
@@ -315,6 +427,7 @@ def run_session_holdout(cfg: TrainConfig, bundle, base_edge_index, run_id, model
         errors_dir=os.path.join("Errors", model_name, run_name),
         subject_tag="SessionHoldout", base_edge_index=base_edge_index.to(device),
         evaluate_fn=evaluate, hyperparams=cfg.to_dict(), in_features=cfg.in_features,
+        patience=cfg.patience,
     )
 
 
@@ -326,18 +439,24 @@ def main(argv: list[str] | None = None) -> None:
     except RuntimeError:
         pass
 
-    cfg = parse_args(argv)
+    cfg, subjects, run_id_override = parse_args(argv)
+    if cfg.mode != "sub_indep" and (cfg.norm != "full_session" or cfg.log_heldout_per_epoch):
+        raise SystemExit("--norm and --log_heldout_per_epoch apply to LOSO (sub_indep) only")
     seed_everything(cfg.seed)
+    # full_session z-scores at load time; the other arms are fitted per fold.
     bundle = load_seed_de(DATA_DIR / f"ExtractedFeatures_{cfg.window_size}",
-                          in_features=cfg.in_features, rolling_var_window=cfg.rolling_var_window)
-    run_id = next_run_id(cfg.window_size)
+                          in_features=cfg.in_features, rolling_var_window=cfg.rolling_var_window,
+                          normalize=cfg.norm == "full_session")
+    run_id = run_id_override if run_id_override is not None else next_run_id(cfg.window_size)
     model_name = f"{cfg.model_type}_DE_{cfg.window_size}"
     base_edge_index = get_knn_adjacency_matrix(str(LOCS_FILE), k=cfg.knn_k)
 
     if cfg.mode == "sub_indep":
         logger.info("Leave-One-Subject-Out (parallel)")
-        run_loso(cfg, bundle, base_edge_index, run_id, model_name)
+        run_loso(cfg, bundle, base_edge_index, run_id, model_name, subjects=subjects)
     else:
+        if subjects is not None:
+            logger.warning("--subjects has no effect in Session-Holdout mode (sub_dep)")
         logger.info("Session-Holdout (train S1+S2, test S3)")
         run_session_holdout(cfg, bundle, base_edge_index, run_id, model_name)
 

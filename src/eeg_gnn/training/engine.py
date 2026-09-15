@@ -248,13 +248,16 @@ class TrainingManager:
         self._save_artifacts()
         print(">>> Emergency save complete.")
 
-    def save_final_results(self, preds, true_labels):
+    def save_final_results(self, preds, true_labels, save_evolution=True):
         print(f"\nSaving final results...")
         self.model.load_state_dict(self.best_model_wts)
         torch.save(self.model.state_dict(), os.path.join(self.params_dir, "best_model_final.pth"))
-        
+
         self._save_artifacts(preds, true_labels)
-        
+
+        if not save_evolution:
+            print("All files saved successfully (evolution history skipped).")
+            return
         np.save(os.path.join(self.results_dir, "evolution_history.npy"), {
             'preds_history': self.val_preds_history,
             'embeddings_history': self.val_embeddings_history,
@@ -315,13 +318,24 @@ def train_model_with_interrupt(model, train_loader, test_loader, optimizer,
                                criterion, scheduler, epochs, device, results_dir,
                                params_dir, errors_dir, subject_tag, base_edge_index,
                                evaluate_fn, hyperparams=None, in_features=5, patience=20,
-                               val_loader=None, final_preds_path=None):
+                               val_loader=None, final_preds_path=None,
+                               log_heldout_per_epoch=False, heldout_groups=None,
+                               save_evolution=True):
     """
     Orchestrates the full training process.
 
     Model selection -- the "best epoch" checkpoint -- is driven by ``val_loader``,
     which MUST be disjoint from ``test_loader``. The test set is evaluated exactly
     once, after training has finished, to produce the reported score.
+
+    ``log_heldout_per_epoch`` additionally evaluates ``test_loader`` after every
+    epoch and appends it to the history as ``heldout_loss`` / ``heldout_acc``
+    (and ``heldout_acc_by_group`` when ``heldout_groups`` gives a group label per
+    test sample, e.g. its session). This is a DIAGNOSTIC for applying checkpoint
+    rules post hoc to the saved trajectory. It runs after the epoch's checkpoint
+    and early-stopping decisions, nothing reads it back, and the torch RNG state
+    is restored around it so the training trajectory is identical with it on or
+    off. It requires a ``val_loader``.
 
     Passing ``val_loader=None`` falls back to selecting the best epoch on the test
     set itself. That is a data leak: the reported accuracy becomes a maximum over
@@ -339,6 +353,8 @@ def train_model_with_interrupt(model, train_loader, test_loader, optimizer,
         selection_loader, selection_name = test_loader, "Test(LEAKY)"
     else:
         selection_loader, selection_name = val_loader, "Val"
+    if log_heldout_per_epoch and leaky:
+        raise ValueError("log_heldout_per_epoch requires a val_loader disjoint from the test set")
 
     print("Starting Training... (Press Ctrl+C to stop and save)")
     start_time = time.time()
@@ -349,7 +365,7 @@ def train_model_with_interrupt(model, train_loader, test_loader, optimizer,
             epoch_start = time.time()
             train_loss, train_acc = train_epoch(model, train_loader, optimizer, criterion, device, base_edge_index, in_features)
 
-            capture = (epoch % 10 == 0) or (epoch == epochs)
+            capture = save_evolution and ((epoch % 10 == 0) or (epoch == epochs))
             # Evaluated on the SELECTION split only -- never the test split.
             eval_res = evaluate_fn(model, selection_loader, base_edge_index, criterion, device, in_features, return_preds=True, return_embeddings=capture)
 
@@ -358,7 +374,8 @@ def train_model_with_interrupt(model, train_loader, test_loader, optimizer,
                 manager.update_detailed_history(epoch, preds, embs)
             else:
                 val_loss, val_acc, preds, labels = eval_res
-                manager.update_detailed_history(epoch, preds, None)
+                if save_evolution:
+                    manager.update_detailed_history(epoch, preds, None)
 
             manager.update_history(train_loss, train_acc, val_loss, val_acc)
             improved = manager.save_checkpoint(val_acc, epoch)
@@ -375,10 +392,9 @@ def train_model_with_interrupt(model, train_loader, test_loader, optimizer,
             if improved:
                 # Add a visual indicator for new best models
                 log_line += f"  *** BEST (Ep {epoch})"
-                # patience_counter = 0
+                patience_counter = 0
             else:
-                pass
-                # patience_counter += 1
+                patience_counter += 1
 
             print(log_line)
 
@@ -388,9 +404,31 @@ def train_model_with_interrupt(model, train_loader, test_loader, optimizer,
             else:
                 scheduler.step()
 
-            # if patience_counter >= patience:
-            #     print("Early stopping triggered.")
-            #     break
+            if log_heldout_per_epoch:
+                # DIAGNOSTIC ONLY -- after this epoch's selection and scheduler
+                # step; never read by selection. RNG restored so it cannot
+                # perturb the trajectory (DataLoader iteration draws a seed).
+                cpu_rng = torch.get_rng_state()
+                cuda_rng = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+                h_loss, h_acc, h_preds, h_true = evaluate_fn(
+                    model, test_loader, base_edge_index, criterion, device, in_features,
+                    return_preds=True, return_embeddings=False)
+                torch.set_rng_state(cpu_rng)
+                if cuda_rng is not None:
+                    torch.cuda.set_rng_state_all(cuda_rng)
+                manager.history.setdefault('heldout_loss', []).append(h_loss)
+                manager.history.setdefault('heldout_acc', []).append(h_acc)
+                if heldout_groups is not None:
+                    groups = np.asarray(heldout_groups)
+                    by_group = manager.history.setdefault('heldout_acc_by_group', {})
+                    for g in np.unique(groups):
+                        m = groups == g
+                        by_group.setdefault(int(g), []).append(
+                            float(100.0 * np.mean(h_preds[m] == h_true[m])))
+
+            if patience_counter >= patience:
+                print("Early stopping triggered.")
+                break
 
     except KeyboardInterrupt:
         manager.handle_interrupt()
@@ -406,7 +444,7 @@ def train_model_with_interrupt(model, train_loader, test_loader, optimizer,
         )
 
         print(f"Final Test Loss: {test_loss:.4f} | Test Acc: {test_acc:.2f}%")
-        manager.save_final_results(preds, true_labels)
+        manager.save_final_results(preds, true_labels, save_evolution=save_evolution)
 
         # Written for the LOSO aggregator (train._aggregate_loso). Without this
         # file every fold is reported as missing and the global summary is 0.00%.

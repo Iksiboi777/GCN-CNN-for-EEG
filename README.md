@@ -226,7 +226,7 @@ Training writes to **gitignored** (regenerable) directories at the repo root:
 ### 7.5 Compute & runtime
 
 - A **CUDA GPU is strongly recommended**; a CPU fallback exists but is slow.
-- **LOSO = 15 subject folds × 60 epochs**, batch size **1024**. Folds run in parallel chunks of `--max_parallel` (default 3) and are **sharded across available GPUs** (`cuda:subject_id % num_gpus`), so **multi-GPU is supported and beneficial**. A full LOSO sweep (all 15 folds) **typically takes 30–40 minutes on a single CUDA GPU**. Session-Holdout is a single training run on one device.
+- **LOSO = 15 subject folds × 100 epochs**, batch size **1024** by default (varies per model/window — see [`config.py`](src/eeg_gnn/config.py)'s `THESIS_HYPERPARAMS`). Folds run in parallel chunks of `--max_parallel` (default 3) and are **sharded across available GPUs** (`cuda:subject_id % num_gpus`), so **multi-GPU is supported and beneficial**. A full LOSO sweep (all 15 folds) **typically takes 30–40 minutes on a single CUDA GPU**. Session-Holdout is a single training run on one device.
 - Memory scales with batch size 1024 over 62-node graphs; reduce batch size or `--max_parallel` if you hit GPU-memory limits.
 
 ## 8. Repository structure

@@ -88,12 +88,71 @@ class TrainConfig:
     val_fraction: float = 0.15
     seed: int = 42
 
+    # Normalisation scope (LOSO only; see eeg_gnn.training.fold_normalization).
+    #   full_session: every (subject, session) z-scored with its own statistics at
+    #                 load time, the held-out subject included (transductive, offline).
+    #   train_only:   statistics fitted on the fold's training subjects only.
+    #   causal:       online statistics initialised from training subjects.
+    norm: str = "full_session"
+    # Diagnostic: evaluate the held-out subject after every epoch for post-hoc
+    # checkpoint-rule analysis. Never used for selection.
+    log_heldout_per_epoch: bool = False
+    # Write evolution_history.npy (validation predictions/embeddings per epoch).
+    save_evolution: bool = True
+
     # Parallelism (LOSO)
     max_parallel: int = 3
 
     def to_dict(self) -> dict:
         """Return a JSON-serialisable view of the configuration."""
         return asdict(self)
+
+
+# --- Thesis-reproduction hyperparameter overrides ---------------------------
+#
+# The thesis tuned learning rate, batch size, hidden width and depth per
+# (protocol, model, window) instead of using one fixed setting for every run
+# (Tables 2 and 3). Keys not listed here keep TrainConfig's defaults. The
+# thesis's LOSO table (Table 3) has no Adaptive_DGCNN row, so that
+# combination is left at the package default rather than an invented value.
+THESIS_HYPERPARAMS: dict[tuple[Mode, ModelType, WindowSize], dict] = {
+    # Session-Holdout (Table 2). epochs=100/patience=33 pinned on every sub_dep
+    # entry per Ivan's request (2026-09-15) -- exclusive to sub_dep; LOSO keeps
+    # TrainConfig's own defaults (epochs=100, patience=20).
+    ("sub_dep", "GCN", "1s"): {"learning_rate": 4e-4, "epochs": 100, "patience": 33},
+    ("sub_dep", "GCN", "4s"): {"learning_rate": 2e-4, "hidden_dim": 64, "num_layers": 3,
+                               "epochs": 100, "patience": 33},
+    ("sub_dep", "ADAPTIVE_DGCNN", "1s"): {"learning_rate": 1e-3, "epochs": 100, "patience": 33},
+    ("sub_dep", "ADAPTIVE_DGCNN", "4s"): {"learning_rate": 2.5e-4, "epochs": 100, "patience": 33},
+    ("sub_dep", "GraphSAGE", "1s"): {"learning_rate": 5e-4, "epochs": 100, "patience": 33},
+    ("sub_dep", "GraphSAGE", "4s"): {"learning_rate": 2.5e-4, "epochs": 100, "patience": 33},
+    # LOSO (Table 3)
+    ("sub_indep", "GCN", "1s"): {"batch_size": 2048, "learning_rate": 5e-4},
+    ("sub_indep", "GCN", "4s"): {"batch_size": 128, "learning_rate": 2e-4},
+    ("sub_indep", "GraphSAGE", "1s"): {"batch_size": 1024, "learning_rate": 1e-3},
+    ("sub_indep", "GraphSAGE", "4s"): {"batch_size": 128, "learning_rate": 5e-4},
+}
+
+
+def apply_thesis_hyperparams(cfg: TrainConfig) -> TrainConfig:
+    """Return a copy of ``cfg`` with the thesis's per-configuration overrides applied."""
+    from dataclasses import replace
+
+    overrides = THESIS_HYPERPARAMS.get((cfg.mode, cfg.model_type, cfg.window_size), {})
+    return replace(cfg, **overrides)
+
+
+def scheduler_kind(cfg: TrainConfig) -> str:
+    """Which LR scheduler the thesis used for this (mode, model, window).
+
+    Session-Holdout used OneCycleLR, except GCN_DE at the 4s window, which
+    used ReduceLROnPlateau. LOSO always used Cosine Annealing (eta_min=1e-6).
+    """
+    if cfg.mode == "sub_indep":
+        return "cosine"
+    if cfg.model_type == "GCN" and cfg.window_size == "4s":
+        return "plateau"
+    return "onecycle"
 
 
 def next_run_id(window_size: str, config_file: Path = RUN_CONFIG_FILE) -> int:

@@ -80,10 +80,91 @@ Thumbs.db
 /*.png
 /*.jpg
 /program.md
-README.ipynb
-RESEARCH_HISTORY.ipynb
 
 # ---------------------------------------------------------------------------
 # University / personal documents — keep local, never publish to the repo
 # ---------------------------------------------------------------------------
 docs/Master Thesis.pdf
+
+# Duplicate of docs/results/Subject_Performance_Report_1s.csv (same bytes,
+# pre-dates the window-length naming convention); also a OneDrive cloud-only
+# placeholder that git cannot read.
+/docs/results/Subject_Performance_Report.csv
+
+# ---------------------------------------------------------------------------
+# semantic-scholar MCP server cache — holds full fetched PDF/markdown text of
+# paywalled papers (Elsevier, IEEE, etc.) read during the research-os Read
+# phase. Never publish other publishers' full-text copies to a public repo.
+# ---------------------------------------------------------------------------
+.semantic_scholar_mcp/
+
+# ---------------------------------------------------------------------------
+# Manually-fetched paper PDFs (library/IEEE access) for the research-os Read
+# phase. Same reasoning as above — copyrighted publisher PDFs, never publish.
+# ---------------------------------------------------------------------------
+/research/sources/manual-fetch/
+
+# ---------------------------------------------------------------------------
+# research-os literature-review pipeline: keep only the deliverables (reports,
+# reviews, the contradiction log, PRISMA, the bibliography, the paper index).
+# Everything else — paper cards, rqs/benchmarks json, board.json/html,
+# PROJECT-STATE.md, NEXT-STEPS.md, TOOLS.md, ADRs, probes/, build_board.py —
+# is the pipeline's own internal tooling: it names tool calls and process
+# steps by design, which conflicts with the no-AI-reference rule below, and
+# an employer doesn't need it to run the ML pipeline.
+# ---------------------------------------------------------------------------
+/research/*
+!/research/reports
+!/research/reviews
+!/research/bib
+!/research/logs
+!/research/paper-index.csv
+
+/research/logs/*
+!/research/logs/contradictions.md
+!/research/logs/prisma.md
+
+# ---------------------------------------------------------------------------
+# Claude Code tooling and instructions — never part of the public portfolio
+# repo (see "no commit message, PR, or file may reference Claude, AI, or AI
+# assistance" below).
+# ---------------------------------------------------------------------------
+.claude/
+.mcp.json
+claude-code-setup.json
+CLAUDE.md
+CLAUDE.ipynb
+CLAUDE.md.bak*
+BCI-DELTA.md
+BCI-DELTA.ipynb
+
+# ---------------------------------------------------------------------------
+# Pre-restructure leftovers at repo root, superseded by src/eeg_gnn/, scripts/,
+# and docs/ (see d9f6d20). Kept locally, not part of the current codebase.
+# ---------------------------------------------------------------------------
+/Models/
+/Description/
+/results_analysis/
+/utils/
+/train*.py
+/aggregate_*.py
+/visualize_*.py
+/debug_*.py
+/diagnose_*.py
+/forensic_*.py
+/modal_launcher.py
+/modal_orchestrator.py
+/modal_upload.py
+/Report_1.md
+/normalization.py
+/training_utils_61.py
+/trial_plots_all.py
+/get_file_metadata.py
+/list_structure.py
+
+# ---------------------------------------------------------------------------
+# Notebook twins of markdown docs (Claude Code review artifact — the .md is
+# always the source of truth; see README.ipynb / RESEARCH_HISTORY.ipynb above,
+# now generalised since no genuine notebook is tracked in this repo).
+# ---------------------------------------------------------------------------
+*.ipynb
