@@ -312,3 +312,126 @@ All three papers were read from the PDFs on disk (`ADR-012`; records `logs/read/
 | CTR-007 | **CONFOUND** | **firm** (was provisional, no verdict) | all three papers read; one original claim about PAP-0241 corrected as FALSE for the body |
 | CTR-008 | CONFOUND | firm | none |
 | CTR-009 | CONFOUND | firm; reconciliation INFERRED | PAP-0084 leaky arm added; LibEER session caveat removed for SEED/SEED-IV; RGNN target-access ablation added |
+
+
+---
+
+# INQ-002 contradictions (functional-connectivity graphs vs the geometric prior)
+
+Numbering continues from INQ-001. Claim ids (RD-xxxx-nn) are quotes on the T1 cards; every one was
+machine-matched against the source text. *INFERRED* marks arithmetic or reasoning on verified values.
+
+## CTR-010 - does an FC or learned graph beat a geometric prior? The read papers disagree, and the disagreement tracks the protocol (Synthesise, 2026-09-19)
+
+- **A** The one contrast that isolates the starting adjacency under LOSO on SEED. PAP-0001 (RGNN)
+  Table III: distance initialisation 85.30/6.72, correlation initialisation 84.41/6.94, coherence
+  initialisation 84.02/7.05, random initialisation 83.57/7.34; SEED-IV 73.84, 72.73, 72.26, 71.78
+  (RD-0001-04, -05, *VERIFIED §8.1*). The FC arms trail the distance arm by 0.9 to 1.7 (SEED) and 1.1 to
+  2.1 (SEED-IV) points, against SDs of 6.7 to 8.6 (*INFERRED arithmetic*). Every arm is then trained end to
+  end, and every LOSO row uses NodeDAT on unlabelled test-subject data (RD-0001-10, -11).
+- **A'** Other LOSO contrasts, each with a caveat. PAP-0433 (PGCN, SEED-IV): static-only 48.84/2.80 against
+  dynamic-only 55.90/12.28 (RD-0433-09, -10); the ablation removes a whole branch. PAP-0271 (FreqDGT, SEED
+  binarised): without the fixed adjacency 78.5, without dynamic learning 79.2, full 81.1 (RD-2506-06, -07);
+  the fixed adjacency is never defined.
+- **B** Large wins for FC or learned graphs. PAP-0426 (DEAP video identity): learned graph 73.5 against an
+  unweighted complete graph 56.6 (RD-0426-08). PAP-0427 (DEAP video identity): PLV 80.73 against PCC 71.96
+  against TE 65.06 (RD-0427-11 and Table 3; a comparison of FC estimators, not against a distance graph). PAP-0428
+  (SEED, claimed subject-independent): removing the Pearson graph costs 3.50 points and the complete graph
+  5.73 (RD-0428-11, -12).
+- **Differing factors:** (1) protocol: A is LOSO with transductive adaptation; B's test windows come from the
+  same recordings as the training windows (RD-0427-04, RD-0426-04, RD-0426-12) or from an undefined
+  stratified fold (RD-0428-06); (2) comparator: B never compares against a geometric prior (a complete graph, a
+  different FC estimator, or a complete-graph layer called physical proximity, RD-0428-02); (3) task: video
+  identity on DEAP against emotion classes on SEED-family data; (4) capacity: A' and B remove branches or
+  layers.
+- **Verdict:** CONFOUND. The large margins sit where the comparator is not a geometric prior or the protocol
+  lets the test windows share recordings with training. The one clean contrast (A) shows the geometric
+  prior at least as good as FC initialisation, inside one SD. *Reconciliation, INFERRED.*
+- **Feeds:** the FC-versus-prior RQs in `logs/inq-002/rqs.json`. It does not kill them: A is one paper,
+  one seed, no significance test, and the FC estimate's source signal and window are UNSTATED there.
+
+## CTR-011 - one method, three SEED-IV LOSO accuracies: PGCN 69.44 / 71.3 / 76.96 (Synthesise, 2026-09-19)
+
+- **A** PAP-0433 (the PGCN paper) Table III: 69.44/10.16, SEED-IV subject-independent (benchmark M-0433-FULL,
+  *VERIFIED* by search of the cached text).
+- **B** PAP-0271 (FreqDGT) comparison table, PGCN row, SEED-IV: 0.713 (0.043) (RD-2506-08).
+- **C** PAP-0385 (Neuro-HGLN) Table II, PGCN row, SEED-IV: 76.96/07.19 (RD-2601-08).
+- **Differing factors:** none stated. Neuro-HGLN says its baselines are "cited directly from literature or
+  reproduced under identical settings" (RD-2601-07) without saying which row is which; FreqDGT says
+  nothing. The PGCN paper evaluates SEED-IV and MPED only, so the PGCN rows on SEED (83.28) and SEED-V
+  (71.40) in Neuro-HGLN's table cannot have been copied from it: they were re-run or taken from a third
+  source (*INFERRED*).
+- **Verdict:** UNRESOLVED, most likely CONFOUND (re-runs under different selection or normalisation, both
+  UNSTATED). The consequence is fixed regardless: no baseline row from a later paper's comparison table is a
+  benchmark row here, and a paper's own number for its own method is the only one used.
+
+## CTR-012 - "functional connectivity" names at least five different objects in the read papers (Synthesise, 2026-09-19)
+
+- **A** Statistical dependence between channel time series, computed from the signal: PAP-0430 (Pearson and
+  coherence per 4 s window, RD-0430-03, -04), PAP-0427 (PCC, PLV, TE per 3 s segment, RD-0427-01, -10),
+  PAP-0518 (COH, iCOH, PLV, PDC, SpcG, RD-2606-06).
+- **B** Correlation between feature dimensions of feature vectors, not between electrodes: PAP-0428
+  (RD-0428-03); SOGNN's covariance and correlation graphs are described only in a figure caption and prose
+  (RD-0035-14, -15).
+- **C** A learned map of the input features called a "functional connectivity-based dynamic graph": PAP-0433
+  (RD-0433-02, -03). It is not an estimate of coupling.
+- **D** A fixed list of nine left-right electrode pairs called "emotion-related global functional
+  connectivity", chosen from prior work on asymmetry, not estimated: PAP-0001 (RD-0001-02, -03).
+- **E** A learned static matrix that reshapes a distance prior and is described as functional coupling:
+  PAP-0385 (RD-2601-02, -03).
+- **Verdict:** CONFOUND of terminology. A sentence of the form "FC graphs help" is not testable until it names
+  which object. Only A can be rebuilt as coupling; B, C and E can be rebuilt from this repo's DE features
+  (`logs/inq-002/fc-source-feasibility.json`); D is a hand-chosen prior.
+- **O-4 correction, VERIFIED twice:** RGNN's adjacency is `min(1, delta / d_ij^2)` from 3D electrode coordinates
+  plus the nine pairs above, then learned (RD-0001-01, -02). The graph-based survey lists RGNN as a
+  physical-distance prior edge (RD-2408-02). PROJECT-STATE's O-4 justification, if it cites RGNN as an FC-graph
+  precedent, is corrected in the review. "Progressive GCN 2021" resolves to arXiv 2112.09069 and is object C.
+
+## CTR-013 - volume conduction: a confound of coherence-type FC, or the reason correlation edges work? (Synthesise, 2026-09-19)
+
+- **A** PAP-0425 (Srinivasan 2007): "moderate to large EEG coherence can also arise simply by the volume
+  conduction of current through the tissues of the head"; the effect covers about 60% of electrode pairs, both
+  moderately (< 10 cm) and widely (> 20 cm) separated (RD-0425-01, -02, -07). PAP-0518 treats COH and PLV as
+  zero-lag sensitive and iCOH and PDC as robust (RD-2606-02, -03, -14).
+- **B** PAP-0437 (graph-based emotion-recognition survey): "the signal collected by one electrode will contain
+  EEG signals from adjacent electrodes", and "therefore, signal correlation edges preserve the neurophysiological
+  foundations between electrodes through signal-level similarity" (RD-2408-04, -05).
+- **Differing factors:** the question. A asks whether a coupling estimate reflects source coupling; B asks
+  whether a graph that reflects proximity helps decoding.
+- **Verdict:** CONFOUND of definition. *Reconciliation, INFERRED:* for decoding, a graph driven by field spread
+  can help because it encodes proximity, and it then partly duplicates the distance graph and is not evidence of
+  functional coupling. No read paper tests that: only RGNN puts FC-derived and distance-derived adjacency on one
+  pipeline, and the source signal and window of its FC initialisation are UNSTATED. The survey has 0 hits for volume conduction.
+- **Feeds:** the RQ on whether an FC graph adds anything beyond distance once volume conduction is controlled.
+
+## CTR-014 - PAP-0428 (Multilayer-GTCN): "subject-independent" against its own evaluation (Synthesise, 2026-09-19)
+
+- **A** "utilizes a subject-independent methodology in SEED, SEED IV, and DEAP" (RD-0428-05); SEED
+  98.24 with SD 1.74 (RD-0428-10).
+- **B** "A 5-fold stratified crossvalidation rigorously evaluates the model" (RD-0428-06); "exceeding 97% accuracy
+  for 12 of 15 subjects" (RD-0428-14); the validation split is undefined (RD-0428-07).
+- **Differing factors:** a subject-independent claim needs subject-grouped folds; the text describes label-stratified
+  folds and reports per-subject accuracies with SDs, which implies folds within subjects (*INFERRED*). LOSO figures
+  for SEED in the same pool are 85.30 (RGNN), 86.81 (SOGNN) and 90.92 (Neuro-HGLN), each with its own caveats.
+- **Verdict:** CONFOUND (protocol mislabelled), firm on the description and INFERRED on the leak. The paper is
+  used only for its ablation row (BR-004, `transferable: false`) and never for a cross-subject claim.
+
+## CTR-015 - SEED-V size: 16 subjects (Wu 2020) or 20 (Neuro-HGLN)? (Synthesise, 2026-09-19)
+
+- **A** "Sixteen subjects (6 males and 10 females) ... were recruited for our emotion experiments" in the paper
+  that describes recording SEED-V (RD-0430-16, *VERIFIED §4.2*).
+- **B** "This dataset includes data from 20 subjects (10 males and 10 females) and targets five distinct
+  emotions" (RD-2601-14).
+- **Verdict:** GENUINE CONFLICT, UNRESOLVED. The dataset paper was not read in this run, so which count is right
+  is UNVERIFIED. It matters for `n_subjects` on any SEED-V row; no SEED-V row here uses Neuro-HGLN's number.
+
+## Phase 7 verdict review (Synthesise, INQ-002, 2026-09-19)
+
+| CTR | Verdict | Firm or provisional | Note |
+|---|---|---|---|
+| CTR-010 | CONFOUND | firm on the description, reconciliation INFERRED | one clean LOSO contrast (RGNN); large margins elsewhere use non-geometric comparators or leaking protocols |
+| CTR-011 | UNRESOLVED (likely CONFOUND) | provisional | row provenance UNSTATED in both later papers |
+| CTR-012 | CONFOUND (terminology) | firm | five objects called FC; quotes on the cards |
+| CTR-013 | CONFOUND (definition) | firm on the quotes, reconciliation INFERRED | no read paper tests FC against distance under volume-conduction control |
+| CTR-014 | CONFOUND (protocol mislabelled) | firm on the text, INFERRED on the leak | ablation row kept, cross-subject claim refused |
+| CTR-015 | GENUINE CONFLICT | unresolved | dataset paper not read |

@@ -154,3 +154,36 @@ assessment in a recall paradigm*; *Toward Emotion Aware Computing: An Integrated
 Using Multichannel Neurophysiological Recordings and Affective Visual Stimuli* — and 4
 non-canon. The larger exposure is the 67 included rows known only by title, venue and
 co-citation.
+
+## INQ-002 — functional-connectivity graphs against the geometric prior (SEED family)
+
+### Run 1 — 2026-09-19 (arXiv + S2 + Consensus; ADR-013 to ADR-019)
+
+| Stage | n |
+|---|---|
+| identified (harvest uniques 837 + relevance-filtered Expand titles 150) | 987 |
+| after dedupe (title-normalised, canon merged) | 987 |
+| screened | 987 |
+| excluded — SCOPE | 427 |
+| excluded — NOABSTRACT (not retrieved, not judged) | 112 |
+| excluded — MODALITY | 8 |
+| excluded — DATASET | 7 |
+| excluded — PROTOCOL | 4 |
+| excluded — DUPLICATE | 1 |
+| **included** | **428** |
+
+Balance: **987 − 559 = 428.** Tiers T1 13 · T2 128 · T3 287. Tracks EMOTION-GRAPH 210 · EMOTION-FC 174 ·
+METHOD 22 · SURVEY 22. Cards: 373 new (`PAP-0425` to `PAP-0797`), 55 attached from INQ-001 through
+`papers/inq-002/` overlays (the shared cards are never modified).
+
+**Identified but not screened:** 1,178 Expand rows failed the relevance filter (recorded, not deleted); the reference
+and citation lists of DGCNN and Vinck 2011 were not walked.
+
+**Reinstated at Interrogate (`ADR-019`):** 1 `NOABSTRACT` exclusion — Vinck 2011, an INQ-002 seed — after its
+abstract and full text became retrievable. 112 `NOABSTRACT` rows remain a not-retrieved backlog.
+
+**Identifier override (`ADR-015` D7):** 175 T3 rows carry an S2 id and no DOI or arXiv id; covered by a recorded Gate 4
+override. No T3 row may be cited, benchmarked or enter a bibliography. All 141 T1 and T2 papers carry a DOI or arXiv id.
+
+**Seven pinned T1 papers were unreadable and demoted (`ADR-016`):** six are T2 (abstract-only), one is T3 (no abstract
+retrievable). Consensus: 3 of 3 monthly searches used at Interrogate; every hit was already in the screened pool.

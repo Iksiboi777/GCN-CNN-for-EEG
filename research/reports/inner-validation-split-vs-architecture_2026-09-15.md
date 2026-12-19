@@ -10,6 +10,8 @@
 | **Gates** | 1 PASS · 2 PASS · 3 PASS (incl. canon accounted for; seeds predicate reads a stale list, §11) · 4 PASS (1 recorded identifier override) · **5 BEHIND — overridden** (3 permanently closed-access T2 cards, `ADR-009`) · 6 PASS on 39 real rows (repro predicate is a thin pass, §11) · **7 PASS on 8 real clusters covering 106 of 106 T1+T2 papers** (the coded predicate only counts clusters, §11) · **8 PASS**: 3 alive RQs, all 5 RQs novelty-checked at title/abstract level (body-text search unavailable, §6), bibliography regenerated (105 entries) |
 | **Honest status** | 15 of 15 T1 papers read from full text with 75 verified quotes. The benchmark table is built from those quotes and is the first real Extract work; **no number in it is directly comparable to any number from another paper** (§4.6). The inquiry's question is still not answered by any single source. **New at phase 7:** LibEER (PAP-0060) crosses three clean checkpoint rules with five architectures on SEED-IV cross-subject, and there architecture range is about four times the mean selection-rule effect (§4.8) — the first SEED-family evidence against RQ-001's prediction, from one split, not LOSO. **Phase 8:** CTR-007 firmed to CONFOUND by reading its three papers (§4.9); three research questions survive a kill check and each is an experiment on this repo (§6, §12). |
 
+**Addendum 2026-09-20 (§13):** the code changes §10 and §12 asked for are built, the RQ grid has not run, and two finished LOSO runs give an exploratory look at RQ-002. No literature finding in §3-§9 changed.
+
 This file is the human-readable entry point. The machine-readable source of truth is
 `board.json` plus the ledgers below; where this file and `board.json` disagree,
 **`board.json` wins** and this file is stale.
@@ -395,7 +397,7 @@ The per-entry ruling is the phase-8 table at the end of `logs/contradictions.md`
 | Target (HEAD) | Change | Verify after |
 |---|---|---|
 | `src/eeg_gnn/data/seed.py:152-154`, called unconditionally at `src/eeg_gnn/train.py:331` before the mode branch (`:337`) | Per-(subject, session) z-scoring uses each held-out LOSO subject's own full-session statistics — unlabelled test-subject information, the "transductive covariate-normalization rule" PAP-0011 names. Make normalisation statistics come from training subjects only, or record the transductive rule explicitly | LOSO accuracy with and without test-subject statistics, same seeds |
-| `src/eeg_gnn/training/engine.py:364` | checkpoint kept on best **validation accuracy**, post-hoc. PAP-0043 §5/Table 2 (tabular MLPs, not EEG): accuracy is the weakest selection signal (2.56% vs 5.56–6.84% acceptance under cross-entropy training) | select on validation loss; compare selected epochs and LOSO accuracy |
+| `src/eeg_gnn/training/engine.py:364` | checkpoint kept on best **validation accuracy**, post-hoc. PAP-0043 §5/Table 2 (tabular MLPs, not EEG): accuracy is the weakest selection signal (2.56% vs 5.56–6.84% acceptance under cross-entropy training) | select on validation loss; compare selected epochs and LOSO accuracy — **implemented 2026-09-18 as `--selection_criterion loss` (§13)** |
 | `src/eeg_gnn/training/engine.py:378-391` | early stopping commented out at HEAD; **enabled in the uncommitted working tree (2026-09-14, `patience` 20), still on validation accuracy** — PAP-0043's weakest signal (0.43% acceptance with patience 10 or 50); PAP-0011 §5.2 shows subject-disjoint SEED validation peaks at epoch 2–3 | the validation-selected epoch distribution across folds |
 | `src/eeg_gnn/train.py:131-139` | one non-nested inner split of `val_subjects=2` random training subjects; PAP-0017 §3.3 shows non-nested selection inflates LOSO | compare against N-LOSO on one model |
 
@@ -427,7 +429,7 @@ Note: the "fixed 100 epochs" discrepancy was resolved on 2026-09-14 outside this
   - **Gate 7:** counts clusters, not coverage.
   - **Gate 8:** "novelty check ran on all" accepts any integer, and every check here was title/abstract level.
 - **Gate 3's "3–8 seeds" predicate reads a stale 3-entry list.**
-- **None of the three alive RQs has been run.** Each is an experiment on this repo (§12).
+- **None of the three alive RQs has been run.** Each is an experiment on this repo (§12). *Still true on 2026-09-20: 0 of 405 grid folds exist; an exploratory read of two finished LOSO runs is in §13.3.*
 - **The novelty checks never reached body text:**
   - **S2 `search_snippets`:** no API key.
   - **arXiv search and `check_alerts`:** both timed out twice this session, so the arXiv watches were not checked.
@@ -440,10 +442,12 @@ Note: the "fixed 100 epochs" discrepancy was resolved on 2026-09-14 outside this
 - **89 of 106 cluster placements rest on an abstract or a title.**
 - **98 `protocol_unverified` / 149 `dataset_unverified` flags remain on unread T2/T3 cards;** the reference pool (1,554) and citation backlog (~13,600) are unscreened by design.
 - **`research/` is untracked in git;** `.semantic_scholar_mcp/` and `sources/manual-fetch/` are gitignored.
-- **Uncommitted working-tree changes** exist in `src/eeg_gnn/config.py`, `train.py`, `training/engine.py`, `run_config.json`. Line numbers above are HEAD unless marked.
+- **Uncommitted working-tree changes** exist in `src/eeg_gnn/config.py`, `train.py`, `training/engine.py`, `run_config.json`, plus new untracked files (`src/eeg_gnn/training/fold_normalization.py`, `tests/test_fold_normalization.py`, `scripts/experiments/`). Line numbers above are HEAD unless marked; working-tree lines are in §13.
 - **The code findings in §10 are from reading code, not from a run.**
 
 ## 12. Next step
+
+*Status 2026-09-20: step 1 is done, step 2 is built but not run (0 of 405 folds), step 3 (RQ-004) is not runnable on this machine; see §13.*
 
 **The literature phase is done. The next step is to run the three surviving RQs as one experiment
 on this repo's pipeline.**
@@ -468,3 +472,108 @@ on this repo's pipeline.**
 - reading CTR-003's papers (PAP-0241 is already partly read, PAP-0039, PAP-0033, PAP-0019);
 - reading PAP-0085's and PAP-0082's tables for the "adaptation does best" gap.
 
+## 13. Addendum, 2026-09-20: status against the working tree and the runs
+
+Everything below is reproduced by `.venv/Scripts/python.exe scripts/experiments/run_audit.py <runs|rules|shpick|timing>`
+(aggregates only). The fuller version is `research/PROJECT-STATE.md` §6a. Where this addendum and `board.json` disagree,
+`board.json` wins.
+
+### 13.1 What §10 and §12 asked for, and where each stands
+
+| Ask | State on 2026-09-20 |
+|---|---|
+| Log held-out accuracy per epoch (§12 step 1) | **Done.** `engine.py:417-437`, `--log_heldout_per_epoch`; a test shows the torch RNG stream is bit-identical with it on or off; on Attempts 170 and 171 the engine's own score equals the post-hoc rule in 15 of 15 folds |
+| Normalisation without test-subject statistics (§10, `seed.py:152-154`) | **Built as an option for LOSO only:** `--norm {full_session,train_only,causal}`, `training/fold_normalization.py`, `train.py:229-242`. Default stays `full_session`. **New finding:** Session-Holdout's test session is also z-scored with its own statistics (`normalization.py:36`), and the option is refused there (`train.py:448`) |
+| Select on validation loss (§10, `engine.py:364`) | **Implemented as a switch:** `--selection_criterion loss` (`config.py:104`, `engine.py:238`). Default is accuracy; every recorded run since 2026-09-18 used loss |
+| Early stopping (§10, `engine.py:378-391`) | **Enabled** (`engine.py:439`, `patience` 20 LOSO / 33 Session-Holdout) |
+| Nested LOSO (§10, `train.py:131-139`) | **Not implemented** |
+| Run the grid (§12 step 2) | **Not run.** 0 of 405 folds |
+| RQ-004 arm (§12 step 3) | **Not runnable here:** no model has a switchable target-data component and no LibEER, RGNN or DANN code is on disk |
+
+### 13.2 Post-fix results, Adaptive_DGCNN with GCN_DE beside it
+
+All rows: single seed 42, `full_session` normalisation (**transductive-normalised, offline**), validation-loss checkpoint,
+1 s windows. LOSO ± is the pipeline's population SD across 15 subjects. Session-Holdout is pooled accuracy over the 15
+subjects' session 3, one run, no spread.
+
+| Model | LOSO | LOSO F1 neg / neu / pos | Session-Holdout | SH F1 neg / neu / pos |
+|---|---:|---|---:|---|
+| GCN_DE | 78.54 ± 6.43 (Attempt_170) | 0.73 / 0.74 / 0.89 | 83.24 (168) | 0.78 / 0.81 / 0.90 |
+| Adaptive_DGCNN | 72.85 ± 7.12 (171) | 0.66 / 0.69 / 0.84 | 76.58 (173, lr 1e-3); 76.94 (172, lr 4e-4) | 0.71 / 0.73 / 0.86; 0.70 / 0.74 / 0.86 |
+
+Adaptive_DGCNN 4 s Session-Holdout, 78.01 (140), was trained at learning rate 0.0041 (`config.py:135` read `41e-4`; the owner fixed it to
+`4e-4` on 2026-09-20) and must not be quoted until it is re-run. GraphSAGE has no post-fix run; no 4 s LOSO finished. Neutral↔negative remains the
+dominant confusion: in Attempt_171, 13,940 neutral windows were called negative and 11,076 negative windows neutral
+(summed over the 15 subjects).
+
+### 13.3 An exploratory look at RQ-002 (not the pre-registered test)
+
+Attempts 170 and 171 carry the held-out diagnostic, so every rule can be read post hoc from their trajectories. Mean
+held-out accuracy by rule (early stopping cut the trajectories to 24-48 epochs):
+
+| | terminal | best val acc | best val loss (the run's own rule) | oracle (labelled diagnostic) |
+|---|---:|---:|---:|---:|
+| GCN_DE (170) | 78.87 | 78.79 | 78.54 | 81.03 |
+| Adaptive_DGCNN (171) | 75.17 | 73.04 | 72.85 | 76.90 |
+
+Pre-registered arithmetic applied literally (INFERRED): the best clean rule on average is the terminal epoch; the
+architecture range under it is 3.70; the oracle gaps are 2.16 and 1.73, so **(i) fails**; the clean-rule ranges are 0.33
+and 2.33 against half the range, 1.85, so **(ii) fails for Adaptive_DGCNN**. Both failing is what `rqs.json` calls the
+experiment's kill condition. **This is not a decision.** It is two architectures, the `full_session` arm instead of
+`train_only`, one seed, and trajectories cut by early stopping, which shortens the oracle's search and moves the terminal
+rule. It shows two things: the oracle margin over clean rules on this pipeline is about 2 points, against PAP-0011's 10
+(subject-dependent, one architecture), and for Adaptive_DGCNN the validation-loss rule picks epoch 12 while held-out
+accuracy keeps rising to epoch 32.
+
+**Size of the fixed leak (INFERRED):** the oracle rule is what the pre-`ce0981f` code did, so the leak on these runs is
+2.49 points (GCN_DE) and 4.05 (Adaptive_DGCNN). The README's pre-fix figures (82.3 and 77.5) sit 1.3 and 0.6 above the oracle
+values, which fits that reading; no pre-fix trajectories exist to confirm it.
+
+**Design caveat for the grid (INFERRED):** the thesis LOSO table has no Adaptive_DGCNN row, so Attempt_171 used package
+defaults while GCN_DE and GraphSAGE use tuned rows (`config.py:139-142`). Part of the 5.7-point architecture gap may be
+tuning, and RQ-002 compares against the architecture range.
+
+### 13.4 Was Session-Holdout run, and were its configurations chosen on the test session?
+
+It was run: 9 attempts since 2026-09-18 (GCN_DE 1 s: 168; GCN_DE 4 s: 135-139; Adaptive_DGCNN 1 s: 172, 173; Adaptive_DGCNN 4 s:
+140). Attempt_136 left no report. Within each model and window the configuration changed between attempts (learning rate,
+batch size, width, patience), all scored on the same session 3:
+
+| Group | Validation loss picks | Test session picks | Test-selection bonus | Spread over attempts |
+|---|---|---|---:|---:|
+| GCN_DE 1 s (165-168) | 166 (82.91) | 167 (83.96) | 1.05 | 3.12 |
+| GCN_DE 4 s (135, 137-139) | 138 (77.52) | 138 | 0.00 | 4.06 |
+| Adaptive_DGCNN 1 s (172, 173) | 173 (76.58) | 172 (76.94) | 0.36 | 0.36 |
+
+Reporting the best of N by session-3 accuracy would overstate by up to about 1 point here; picking by validation and stating
+N avoids it. Hyperparameters move Session-Holdout accuracy by 0.4-4.1 points, the same order as the architecture gap.
+
+### 13.5 Runtime of the grid
+
+Measured from the two finished 3-parallel LOSO runs (they may have shared the GPU): GCN_DE 15.3 s wall per fold-epoch
+(Attempt_170: 2.52 h, 592 fold-epochs), Adaptive_DGCNN 6.8 s (Attempt_171: 0.94 h, 496). A cell is 900 fold-epochs: about
+3.8 h and 1.7 h; GraphSAGE is unmeasured. **One seed (9 cells) is about 22-28 h and 27 cells about 65-84 h**, not the 1-1.5
+days quoted on 2026-09-15 (that estimate came from a 2-epoch, single-fold benchmark).
+
+### 13.6 Problems found on 2026-09-20
+
+1. `config.py:135`: `41e-4` (0.0041); **fixed to `4e-4` by the owner on 2026-09-20**; Attempt_140 must be re-run.
+2. Session-Holdout is transductive-normalised, and no clean option exists for it.
+3. Session-Holdout configurations were tried 2-5 times per model against one test session.
+4. Adaptive_DGCNN has no tuned LOSO row.
+5. Attempts 141, 142 (GCN_DE 4 s LOSO) and 169 (GCN_DE 1 s LOSO) are incomplete.
+6. The 2026-09-15 detached-launch command was invalid (one file for both redirects; PowerShell refuses it), so the grid
+   could not have started from that runbook. `NEXT-STEPS.md` has the tested form.
+7. `NEXT-STEPS.md` and `PROJECT-STATE.md` still described the grid instrumentation as to-do, the criterion as accuracy-only,
+   and Session-Holdout as normalised only across the training pool; corrected the same day.
+
+### 13.7 Next step, in order
+
+1. **Close the test-selection paths (code): done 2026-09-20, except the two decisions.** Legacy engine and root `train.py` raise on import (opt-in `EEG_ALLOW_TEST_SELECTED_LEGACY=1`); the package engine raises when `val_loader` is None and the two too-few-splits warnings raise; the modal orchestrator is retired; the default criterion is loss and the RQ QC follows the recorded criterion; the LOSO scheduler is now the `--scheduler` argument, default `onecycle` (`NEXT-STEPS.md` rows 22-23). 52 tests pass. **Still open and not code:** NEXT-STEPS rows 14 (choose Session-Holdout configurations by validation, state the attempts) and 16 (a validated LOSO row for Adaptive_DGCNN), and row 15 (`train_only` for Session-Holdout).
+2. **Freeze the pipeline:** hyperparameters chosen on validation, including a LOSO row for Adaptive_DGCNN (row 16); nested LOSO only if wanted
+   (not implemented, no document makes it a prerequisite).
+3. **O-0, the corrected re-run of the 12 setups** (missing: GraphSAGE, every 4 s LOSO, Adaptive_DGCNN 4 s Session-Holdout after the lr fix,
+   further seeds). This is the thesis table. LOSO runs before 2026-09-20 05:59 used cosine annealing and later ones OneCycleLR (`NEXT-STEPS.md` row 22), so the two eras are not
+   comparable except the 170 / 174 pair; decide the scheduler, then re-run the LOSO setups that used the other one.
+4. **Only then the 27-cell RQ grid** (`NEXT-STEPS.md` runbook). `train_only` and `causal` are its arms, not part of O-0.
+5. **Independent of all of this and CPU-only:** INQ-002's RQ-202 step 0, if RAM allows.
