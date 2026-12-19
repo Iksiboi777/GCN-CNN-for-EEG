@@ -1,3 +1,11 @@
+# RETIRED 2026-09-20. Three independent reasons, any one of which is enough:
+#  1. It uploads participant-derived features to a cloud GPU, which the repository
+#     data-safety rules forbid.
+#  2. It calls train_model_with_interrupt without a val_loader, which now raises
+#     (before, it silently selected the best epoch on the test set).
+#  3. It imports eeg_gnn.data.features.load_de_data, which does not exist.
+raise RuntimeError("scripts/cloud/modal_orchestrator.py is retired; see the comment at the top of the file.")
+
 import modal
 import os
 import numpy as np

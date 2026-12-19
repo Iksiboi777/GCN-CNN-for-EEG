@@ -244,19 +244,31 @@
 #     main()
 
 
-import numpy as np
-import matplotlib
-try:
-    matplotlib.use('TkAgg')
-except Exception as e:
-    print(f"Warning: Could not set TkAgg backend: {e}")
+"""Per-trial heat maps: test accuracy and prediction bias for every (subject, trial).
 
-import matplotlib.pyplot as plt
-import seaborn as sns
-import os
+    python scripts/analysis/analyze_per_trial.py --run_id 168 --model_type GCN --window_size 1s                  # session-holdout
+    python scripts/analysis/analyze_per_trial.py --run_id 174 --model_type GCN --window_size 1s --mode sub_indep    # LOSO
+
+    --mode sub_dep     session-holdout run (Attempt_<id>_Phase2): test = session 3 of every subject
+    --mode sub_indep   LOSO run (Attempt_<id>_LOSO_Parallel): every finished fold; each held-out subject
+                       contributes all 3 sessions, so a (subject, trial) cell averages the 3 sessions
+    --mode diagnostic  legacy Errors/Diagnostic/<name> (no such runs are on disk at the moment; untested)
+
+Grouping variables: subject and trial. Subject/trial ids are rebuilt from the dataset order and the
+saved labels are PROVEN equal to the labels in that order first; on any mismatch the script stops
+instead of truncating (it used to truncate silently, which misaligns every cell after the cut).
+
+Plots go to Trial_Plots/<model>_<window>/<attempt>/. Run with the project venv (.venv).
+"""
 import argparse
-import scipy.io
+import os
+
+import _common as C  # selects the Agg backend; must precede pyplot
+import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
+import scipy.io
+import seaborn as sns
 
 def resolve_run_path(args):
     """
@@ -300,7 +312,7 @@ def resolve_run_path(args):
 
 def get_save_directory(args, run_name):
     """Creates the directory structure for saving plots."""
-    base_plot_dir = "Trial_Plots"
+    base_plot_dir = str(C.REPO / "Trial_Plots")
     
     if args.mode == 'diagnostic':
         category_dir = "Diagnostics"
@@ -426,13 +438,10 @@ def load_metadata_and_preds(base_results_dir, run_name, window_size='1s', mode='
                     
     df = pd.DataFrame(meta_list)
     
-    if len(df) != len(y_pred):
-        print(f"WARNING: Metadata length ({len(df)}) != Prediction length ({len(y_pred)})")
-        print("Truncating to shorter length (this might misalign data if not careful!)")
-        min_len = min(len(df), len(y_pred))
-        df = df.iloc[:min_len]
-        y_pred = y_pred[:min_len]
-        y_true = y_true[:min_len]
+    if len(df) != len(y_pred) or not np.array_equal(df['Label_Int'].to_numpy(), np.asarray(y_true)):
+        raise ValueError(f"Metadata ({len(df)} samples) does not line up with the saved predictions "
+                         f"({len(y_pred)}): wrong --window_size/--mode, or a different split. "
+                         "Refusing to truncate, which would misalign every cell after the cut.")
         
     df['Prediction'] = y_pred
     df['Correct'] = (df['Prediction'] == y_true)
@@ -475,37 +484,72 @@ def plot_prediction_bias(df, run_name, is_binary, save_dir):
     print(f"Saved bias heatmap to {save_path}")
     plt.close()
 
+def frame_for_run(run, window_size):
+    """One row per test sample: Subject, Session, Trial (1..15), Prediction, Correct."""
+    setup = C.read_setup(run)
+    if setup.get('window_size') not in (None, window_size):
+        raise SystemExit(f"{run.label()} was trained on {setup['window_size']} windows, not {window_size}.")
+    bundle = C.load_metadata(window_size)
+    folds = run.folds() if run.kind == "loso" else [None]
+    if not folds:
+        raise SystemExit(f"{run.label()} has no finished folds.")
+    pieces = []
+    for fold in folds:
+        pred = C.load_predictions(run, fold)
+        mask = (bundle.subjects == fold) if fold is not None else (bundle.sessions == 3)
+        if pred is None or len(pred['y_true']) != int(mask.sum()) or not np.array_equal(bundle.y[mask], pred['y_true']):
+            raise SystemExit(f"{run.label()}{'' if fold is None else f' fold {fold}'}: saved labels do not line up "
+                             f"with the {window_size} dataset order; refusing to attribute predictions to trials.")
+        pieces.append(pd.DataFrame({
+            'Subject': bundle.subjects[mask], 'Session': bundle.sessions[mask],
+            'Trial': bundle.trials[mask] % 100,  # trial ids are subject*1000 + session*100 + trial
+            'Prediction': pred['y_pred'], 'Correct': pred['y_pred'] == pred['y_true'],
+        }))
+    if run.kind == "loso" and len(folds) < C.N_SUBJECTS:
+        print(f"NOTE: only {len(folds)}/{C.N_SUBJECTS} LOSO folds finished; the maps cover those subjects.")
+    return pd.concat(pieces, ignore_index=True)
+
+
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--run_id', type=str, required=True, 
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--run_id', type=str, required=True,
                         help="Attempt ID (int) OR Folder Name (str) for Diagnostic runs")
     parser.add_argument('--window_size', type=str, default='1s', choices=['1s', '4s'])
     parser.add_argument('--model_type', type=str, default='GraphSAGE', choices=['GCN', 'DGCNN',
-                                                                          'GraphSAGE', 'Adaptive_DGCNN'], 
-                        help="Model type used for training (GCN, DGCNN, or GraphSAGE)")
+                                                                          'GraphSAGE', 'ADAPTIVE_DGCNN', 'Adaptive_DGCNN'],
+                        help="Model type used for training (GCN, DGCNN, GraphSAGE, or ADAPTIVE_DGCNN)")
     parser.add_argument('--mode', type=str, default='sub_dep', choices=['sub_dep', 'sub_indep', 'diagnostic'],
-                        help="Training mode: 'sub_dep', 'sub_indep', or 'diagnostic'")
+                        help="'sub_dep' (session-holdout), 'sub_indep' (LOSO) or 'diagnostic' (legacy)")
     args = parser.parse_args()
-    
+
     try:
-        base_results_dir, run_name = resolve_run_path(args)
-        df, run_name, is_binary = load_metadata_and_preds(base_results_dir, run_name, args.window_size, args.mode)
-        
+        if args.mode == 'diagnostic':
+            os.chdir(C.REPO)  # the legacy code below uses repo-relative paths
+            base_results_dir, run_name = resolve_run_path(args)
+            df, run_name, is_binary = load_metadata_and_preds(base_results_dir, run_name, args.window_size, args.mode)
+        else:
+            kind = "loso" if args.mode == 'sub_indep' else "session_holdout"
+            run = C.resolve_run(args.run_id, model=f"{args.model_type}_DE_{args.window_size}", kinds=(kind,))
+            df, run_name, is_binary = frame_for_run(run, args.window_size), run.name, False
+            print(f"Analyzing Run: {run.label()}  ({len(df)} test samples)")
+
         # Create Save Directory
         save_dir = get_save_directory(args, run_name)
-        
+
         print("\n--- Generating Accuracy Heatmap ---")
         plot_trial_heatmap(df, run_name, save_dir)
-        
+
         print("\n--- Generating Bias Heatmap ---")
         plot_prediction_bias(df, run_name, is_binary, save_dir)
-        
+
+    except SystemExit:
+        raise
     except Exception as e:
         print(f"Error: {e}")
         import traceback
         traceback.print_exc()
+        raise SystemExit(1)
+
 
 if __name__ == "__main__":
     main()
-
-

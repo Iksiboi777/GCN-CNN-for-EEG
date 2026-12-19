@@ -182,7 +182,8 @@ def evaluate(model, loader, base_edge_index, criterion, device, in_features,
 
 
 class TrainingManager:
-    def __init__(self, results_dir, params_dir, errors_dir, model, args=None):
+    def __init__(self, results_dir, params_dir, errors_dir, model, args=None, 
+                 selection_criterion="loss"):
         self.results_dir = results_dir
         self.params_dir = params_dir
         self.errors_dir = errors_dir
@@ -192,8 +193,10 @@ class TrainingManager:
         
         self.val_preds_history = [] 
         self.val_embeddings_history = {} 
-        
+
+        self.selection_criterion = selection_criterion
         self.best_val_acc = 0
+        self.best_val_loss = float('inf')
         self.best_epoch = 0
         self.best_model_wts = copy.deepcopy(model.state_dict())
         
@@ -232,14 +235,20 @@ class TrainingManager:
         if embeddings is not None and len(embeddings) > 0:
             self.val_embeddings_history[epoch] = embeddings
     
-    def save_checkpoint(self, val_acc, epoch):
-        if val_acc > self.best_val_acc:
+    def save_checkpoint(self, val_loss, val_acc, epoch):
+        if self.selection_criterion == "loss":
+            improved = val_loss < self.best_val_loss
+        else:
+            improved = val_acc > self.best_val_acc
+        if improved:
             self.best_val_acc = val_acc
+            self.best_val_loss = val_loss
             self.best_epoch = epoch
             self.best_model_wts = copy.deepcopy(self.model.state_dict())
             torch.save(self.model.state_dict(), os.path.join(self.params_dir, "best_model_checkpoint.pth"))
-            return True 
-        return False 
+            return True
+        return False
+
 
     def handle_interrupt(self):
         print("\n\n>>> Training interrupted by user! Saving current state...")
@@ -320,7 +329,7 @@ def train_model_with_interrupt(model, train_loader, test_loader, optimizer,
                                evaluate_fn, hyperparams=None, in_features=5, patience=20,
                                val_loader=None, final_preds_path=None,
                                log_heldout_per_epoch=False, heldout_groups=None,
-                               save_evolution=True):
+                               save_evolution=True, selection_criterion="loss"):
     """
     Orchestrates the full training process.
 
@@ -337,24 +346,17 @@ def train_model_with_interrupt(model, train_loader, test_loader, optimizer,
     is restored around it so the training trajectory is identical with it on or
     off. It requires a ``val_loader``.
 
-    Passing ``val_loader=None`` falls back to selecting the best epoch on the test
-    set itself. That is a data leak: the reported accuracy becomes a maximum over
-    epochs on the very data being reported, and is optimistically biased. The
-    fallback is retained only so that old call sites fail loudly rather than
-    silently; it prints a warning and tags the saved artifacts as leaky.
+    ``val_loader=None`` raises ``ValueError``. Until 2026-09-20 it fell back to
+    selecting the best epoch on the test set, which makes the reported accuracy a
+    maximum over epochs on the very data being reported (optimistically biased).
     """
-    manager = TrainingManager(results_dir, params_dir, errors_dir, model, args=hyperparams)
+    if val_loader is None:
+        raise ValueError("val_loader is required: the best epoch must be selected on a "
+                         "split disjoint from test_loader, never on test_loader itself.")
+    manager = TrainingManager(results_dir, params_dir, errors_dir, model, args=hyperparams,
+                               selection_criterion=selection_criterion)
 
-    leaky = val_loader is None
-    if leaky:
-        print("[WARNING] No val_loader supplied -- best-epoch selection will use the "
-              "TEST set. The reported accuracy is optimistically biased and must not "
-              "be published as a held-out score.")
-        selection_loader, selection_name = test_loader, "Test(LEAKY)"
-    else:
-        selection_loader, selection_name = val_loader, "Val"
-    if log_heldout_per_epoch and leaky:
-        raise ValueError("log_heldout_per_epoch requires a val_loader disjoint from the test set")
+    selection_loader, selection_name = val_loader, "Val"
 
     print("Starting Training... (Press Ctrl+C to stop and save)")
     start_time = time.time()
@@ -378,7 +380,7 @@ def train_model_with_interrupt(model, train_loader, test_loader, optimizer,
                     manager.update_detailed_history(epoch, preds, None)
 
             manager.update_history(train_loss, train_acc, val_loss, val_acc)
-            improved = manager.save_checkpoint(val_acc, epoch)
+            improved = manager.save_checkpoint(val_loss, val_acc, epoch)
 
             current_lr = optimizer.param_groups[0]['lr']
             epoch_str = f"Epoch {epoch}/{epochs}"
@@ -457,7 +459,8 @@ def train_model_with_interrupt(model, train_loader, test_loader, optimizer,
                 'loss': test_loss,
                 'best_epoch': manager.best_epoch,
                 'selection_split': selection_name,
-                'leaky_selection': leaky,
+                'leaky_selection': False,
+                'selection_criterion': selection_criterion,
             })
             print(f"Saved fold predictions -> {final_preds_path}")
     except Exception as e:

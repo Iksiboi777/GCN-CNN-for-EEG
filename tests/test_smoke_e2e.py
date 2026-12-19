@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import io
 import sys
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -167,6 +168,21 @@ def test_best_epoch_is_not_selected_on_the_test_split(
         / "Subject_1" / "final_test_preds_sub1.npy", allow_pickle=True).item()
     assert data["leaky_selection"] is False
     assert data["selection_split"] == "Val"
+
+
+def test_loso_fold_refuses_to_select_on_the_held_out_subject(
+    bundle, edge_index, tmp_path, monkeypatch, strict_console
+):
+    """With no training subject left for validation the fold must stop, not fall back to test."""
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="validation split"):
+        run_single_subject_fold(
+            subject_id=1, cfg=replace(_tiny_cfg("GCN"), val_subjects=0),
+            X_full=torch.tensor(bundle.X, dtype=torch.float32),
+            y_full=torch.tensor(bundle.y, dtype=torch.long),
+            sub_full=torch.tensor(bundle.subjects, dtype=torch.long),
+            base_edge_index=edge_index, run_id=1, model_name="GCN_nofallback",
+        )
 
 
 def test_loso_aggregation_produces_a_real_score(

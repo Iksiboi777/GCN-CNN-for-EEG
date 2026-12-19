@@ -25,6 +25,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from eeg_gnn.config import (
     DATA_DIR,
     LOCS_FILE,
+    SCHEDULERS,
     TrainConfig,
     apply_thesis_hyperparams,
     get_device,
@@ -98,6 +99,13 @@ def parse_args(argv: list[str] | None = None) -> tuple[TrainConfig, list[int] | 
     p.add_argument("--log_heldout_per_epoch", action="store_true", default=False,
                    help="LOSO diagnostic: log held-out accuracy every epoch for "
                         "post-hoc checkpoint-rule analysis (never used for selection)")
+    p.add_argument("--selection_criterion", choices=["accuracy", "loss"], default="loss",
+                   help="Checkpoint-selection metric on the validation split "
+                        "(default loss; accuracy was the only rule before 2026-09-18).")
+    p.add_argument("--scheduler", choices=list(SCHEDULERS), default="onecycle",
+                   help="LR schedule for either protocol: onecycle (learning_rate is the "
+                        "peak) or cosine (CosineAnnealingLR, eta_min 1e-6; the thesis LOSO "
+                        "setting). Recorded in training_setup.txt.")
     p.add_argument("--no_evolution", dest="save_evolution", action="store_false",
                    default=True, help="Skip writing evolution_history.npy")
     p.add_argument("--subjects", type=str, default=None,
@@ -114,7 +122,9 @@ def parse_args(argv: list[str] | None = None) -> tuple[TrainConfig, list[int] | 
         max_parallel=a.max_parallel, val_subjects=a.val_subjects,
         val_fraction=a.val_fraction, seed=a.seed, norm=a.norm,
         log_heldout_per_epoch=a.log_heldout_per_epoch, save_evolution=a.save_evolution,
+        selection_criterion=a.selection_criterion, scheduler=a.scheduler,
     )
+
     cfg = apply_thesis_hyperparams(cfg)
     if a.patience is not None:
         cfg = replace(cfg, patience=a.patience)
@@ -143,14 +153,14 @@ def build_optimizer(model: nn.Module, cfg: TrainConfig) -> optim.Optimizer:
 
 
 def build_scheduler(optimizer: optim.Optimizer, cfg: TrainConfig):
-    """Construct the LR scheduler the thesis used for this configuration.
+    """Construct the LR scheduler for this configuration.
 
     See :func:`eeg_gnn.config.scheduler_kind` for which (mode, model, window)
-    maps to which scheduler.
+    maps to which scheduler. There is no LR-reduction-on-stagnation path
+    (removed 2026-09-18): the only reaction to a plateaued validation metric
+    is early stopping, not a cut to the learning rate.
     """
     kind = scheduler_kind(cfg)
-    if kind == "plateau":
-        return optim.lr_scheduler.ReduceLROnPlateau(optimizer)
     if kind == "cosine":
         return optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg.epochs, eta_min=1e-6)
     return optim.lr_scheduler.OneCycleLR(optimizer, max_lr=cfg.learning_rate, total_steps=cfg.epochs)
@@ -218,9 +228,8 @@ def run_single_subject_fold(subject_id, cfg, X_full, y_full, sub_full,
         logger.info("[fold %d] val subjects %s | train subjects %s",
                     subject_id, val_subjects, [s for s in pool_subjects if s not in val_subjects])
     else:
-        val_mask, train_mask = None, train_pool_mask
-        logger.warning("[fold %d] too few subjects to carve a validation split; "
-                       "best-epoch selection will leak.", subject_id)
+        raise ValueError(f"[fold {subject_id}] too few training subjects to carve a "
+                         "validation split; best-epoch selection would use the held-out subject.")
 
     # Normalisation arms other than full_session are fitted here, on the fold's
     # training subjects only (validation and held-out subjects excluded). main()
@@ -269,7 +278,7 @@ def run_single_subject_fold(subject_id, cfg, X_full, y_full, sub_full,
         patience=cfg.patience,
         final_preds_path=os.path.join(results_dir, f"final_test_preds_sub{subject_id}.npy"),
         log_heldout_per_epoch=cfg.log_heldout_per_epoch, heldout_groups=heldout_groups,
-        save_evolution=cfg.save_evolution,
+        save_evolution=cfg.save_evolution, selection_criterion=cfg.selection_criterion,
     )
 
 
@@ -393,9 +402,8 @@ def run_session_holdout(cfg: TrainConfig, bundle, base_edge_index, run_id, model
         logger.info("Validation split: %d/%d training trials held out for epoch selection",
                     n_val_trials, len(pool_trials))
     else:
-        val_mask_np, train_mask_np = None, train_pool
-        logger.warning("Too few trials to carve a validation split; "
-                       "best-epoch selection will leak.")
+        raise ValueError("Too few training trials to carve a validation split; "
+                         "best-epoch selection would use the held-out session.")
 
     def _mask(m):
         return None if m is None else torch.from_numpy(np.asarray(m)).to(X.device)
@@ -427,8 +435,8 @@ def run_session_holdout(cfg: TrainConfig, bundle, base_edge_index, run_id, model
         errors_dir=os.path.join("Errors", model_name, run_name),
         subject_tag="SessionHoldout", base_edge_index=base_edge_index.to(device),
         evaluate_fn=evaluate, hyperparams=cfg.to_dict(), in_features=cfg.in_features,
-        patience=cfg.patience,
-    )
+        patience=cfg.patience, selection_criterion=cfg.selection_criterion,
+        )
 
 
 def main(argv: list[str] | None = None) -> None:

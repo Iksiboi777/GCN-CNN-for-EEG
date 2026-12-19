@@ -25,6 +25,8 @@ LOCS_FILE = Path(__file__).resolve().parent / "graph" / "channel_62_pos.locs"
 ModelType = Literal["GCN", "ADAPTIVE_DGCNN", "GraphSAGE"]
 Mode = Literal["sub_indep", "sub_dep"]
 WindowSize = Literal["1s", "2s", "4s"]
+#: LR schedules selectable with ``--scheduler`` (see :func:`scheduler_kind`).
+SCHEDULERS = ("onecycle", "cosine")
 
 
 def get_device():
@@ -99,6 +101,14 @@ class TrainConfig:
     log_heldout_per_epoch: bool = False
     # Write evolution_history.npy (validation predictions/embeddings per epoch).
     save_evolution: bool = True
+    # Checkpoint-selection metric on the validation split: "loss" (default since
+    # 2026-09-20; PAP-0043/PAP-0011) or "accuracy" (the only rule before 2026-09-18,
+    # so a run with no recorded selection_criterion used it).
+    selection_criterion: str = "loss"
+    # LR schedule, for either protocol: "onecycle" (learning_rate is the peak) or
+    # "cosine" (CosineAnnealingLR, eta_min 1e-6, the thesis LOSO schedule). Written
+    # to training_setup.txt; runs before 2026-09-21 did not record it.
+    scheduler: str = "onecycle"
 
     # Parallelism (LOSO)
     max_parallel: int = 3
@@ -116,21 +126,29 @@ class TrainConfig:
 # thesis's LOSO table (Table 3) has no Adaptive_DGCNN row, so that
 # combination is left at the package default rather than an invented value.
 THESIS_HYPERPARAMS: dict[tuple[Mode, ModelType, WindowSize], dict] = {
-    # Session-Holdout (Table 2). epochs=100/patience=33 pinned on every sub_dep
-    # entry per Ivan's request (2026-09-15) -- exclusive to sub_dep; LOSO keeps
+    # Session-Holdout. epochs=100/patience=33 pinned on every sub_dep entry
+    # per Ivan's request (2026-09-15) -- exclusive to sub_dep; LOSO keeps
     # TrainConfig's own defaults (epochs=100, patience=20).
+    #
+    # 2026-09-18: 1s and 4s are unified per model (same learning_rate,
+    # hidden_dim, num_layers) -- batch_size is the only value allowed to
+    # differ between window sizes. This drops the thesis's Table 2
+    # hidden_dim=64/num_layers=3/ReduceLROnPlateau treatment of GCN_DE at 4s;
+    # see scheduler_kind() for the scheduler side of this.
     ("sub_dep", "GCN", "1s"): {"learning_rate": 4e-4, "epochs": 100, "patience": 33},
-    ("sub_dep", "GCN", "4s"): {"learning_rate": 2e-4, "hidden_dim": 64, "num_layers": 3,
-                               "epochs": 100, "patience": 33},
-    ("sub_dep", "ADAPTIVE_DGCNN", "1s"): {"learning_rate": 1e-3, "epochs": 100, "patience": 33},
-    ("sub_dep", "ADAPTIVE_DGCNN", "4s"): {"learning_rate": 2.5e-4, "epochs": 100, "patience": 33},
-    ("sub_dep", "GraphSAGE", "1s"): {"learning_rate": 5e-4, "epochs": 100, "patience": 33},
-    ("sub_dep", "GraphSAGE", "4s"): {"learning_rate": 2.5e-4, "epochs": 100, "patience": 33},
-    # LOSO (Table 3)
+    ("sub_dep", "GCN", "4s"): {"learning_rate": 4e-4, "epochs": 100, "patience": 33,
+                               "batch_size": 1024},
+    ("sub_dep", "ADAPTIVE_DGCNN", "1s"): {"learning_rate": 4e-4, "epochs": 100, "patience": 33},
+    ("sub_dep", "ADAPTIVE_DGCNN", "4s"): {"learning_rate":4e-4, "epochs": 100, "patience": 33},
+    ("sub_dep", "GraphSAGE", "1s"): {"learning_rate": 4e-4, "epochs": 100, "patience": 33},
+    ("sub_dep", "GraphSAGE", "4s"): {"learning_rate": 1e-4, "epochs": 100, "patience": 33, "batch_size": 256},
+    # LOSO (Table 3) -- learning rates unchanged from the thesis, which used cosine
+    # annealing (--scheduler cosine reproduces that). Under the default onecycle the
+    # learning_rate is the PEAK of the schedule, reached at 30% of the epochs.
     ("sub_indep", "GCN", "1s"): {"batch_size": 2048, "learning_rate": 5e-4},
-    ("sub_indep", "GCN", "4s"): {"batch_size": 128, "learning_rate": 2e-4},
-    ("sub_indep", "GraphSAGE", "1s"): {"batch_size": 1024, "learning_rate": 1e-3},
-    ("sub_indep", "GraphSAGE", "4s"): {"batch_size": 128, "learning_rate": 5e-4},
+    ("sub_indep", "GCN", "4s"): {"batch_size": 512, "learning_rate": 4e-4},
+    ("sub_indep", "GraphSAGE", "1s"): {"batch_size": 1024, "learning_rate": 5e-4},
+    ("sub_indep", "GraphSAGE", "4s"): {"batch_size": 256, "learning_rate": 2e-4},
 }
 
 
@@ -143,16 +161,17 @@ def apply_thesis_hyperparams(cfg: TrainConfig) -> TrainConfig:
 
 
 def scheduler_kind(cfg: TrainConfig) -> str:
-    """Which LR scheduler the thesis used for this (mode, model, window).
+    """The LR scheduler for this run: ``cfg.scheduler``, for either protocol.
 
-    Session-Holdout used OneCycleLR, except GCN_DE at the 4s window, which
-    used ReduceLROnPlateau. LOSO always used Cosine Annealing (eta_min=1e-6).
+    History, because runs before 2026-09-21 did not record it. LOSO used cosine
+    annealing until 2026-09-20 05:59 (the thesis setting) and OneCycleLR after it;
+    Session-Holdout used OneCycleLR throughout, except GCN_DE at 4 s, which used
+    ReduceLROnPlateau until 2026-09-18 (removed: the only reaction to a lack of
+    improvement is early stopping). There is no plateau option.
     """
-    if cfg.mode == "sub_indep":
-        return "cosine"
-    if cfg.model_type == "GCN" and cfg.window_size == "4s":
-        return "plateau"
-    return "onecycle"
+    if cfg.scheduler not in SCHEDULERS:
+        raise ValueError(f"unknown scheduler {cfg.scheduler!r}; expected one of {SCHEDULERS}")
+    return cfg.scheduler
 
 
 def next_run_id(window_size: str, config_file: Path = RUN_CONFIG_FILE) -> int:

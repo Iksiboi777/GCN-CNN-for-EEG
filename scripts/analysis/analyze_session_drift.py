@@ -1,14 +1,34 @@
+"""Session drift in the DE features themselves (independent of any trained model).
+
+    python scripts/analysis/analyze_session_drift.py                 # 4s windows (default)
+    python scripts/analysis/analyze_session_drift.py --window 1s
+
+Uses the 5 DE bands only (not the rolling-variance channels the models also see), z-scored per
+(subject, session) exactly as the full_session normalisation does -- which by construction removes
+each session's mean and scale, so the drift it still finds is what per-session normalisation cannot
+remove. Compares session-3 class centroids with the session-1+2 ones against a same-size random
+split of session-1+2 as the noise baseline. Seeded (numpy seed 0, t-SNE 42) so it is repeatable.
+
+Caveat: "SIGNIFICANT DRIFT" is a heuristic (shift > 2x baseline), not a statistical test. The two
+random halves of session-1+2 share trials (adjacent windows are strongly correlated), so the
+baseline understates the true sampling noise and the rule is biased towards flagging drift.
+Writes Analysis_Results/session_drift_analysis_<window>.png. Run with the project venv (.venv).
+"""
+import argparse
+
 import numpy as np
 import scipy.io
 import os
+import _common as C  # selects the Agg backend; must precede pyplot
 import matplotlib.pyplot as plt
 from sklearn.manifold import TSNE
 from sklearn.decomposition import PCA
 import seaborn as sns
 
 # --- Configuration ---
-DATA_FOLDER = "Data/ExtractedFeatures_4s" # Using 4s as per recent attempts
+DATA_FOLDER = str(C.DATA_DIR / "ExtractedFeatures_4s")  # Using 4s as per recent attempts; --window overrides
 LABEL_FILE = os.path.join(DATA_FOLDER, "label.mat")
+OUTPUT_PNG = C.REPO / "Analysis_Results" / "session_drift_analysis_4s.png"
 
 def load_and_normalize_data():
     print(f"Loading DE features from {DATA_FOLDER}...")
@@ -160,10 +180,18 @@ def analyze_drift(X, y, sessions):
     plt.title("t-SNE Colored by Class (Shape=Session)")
     
     plt.tight_layout()
-    plt.savefig("session_drift_analysis.png")
-    print("Saved plot to session_drift_analysis.png")
+    OUTPUT_PNG.parent.mkdir(parents=True, exist_ok=True)
+    plt.savefig(OUTPUT_PNG)
+    print(f"Saved plot to {C.rel(OUTPUT_PNG)}")
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--window", choices=["1s", "4s"], default="4s")
+    window = parser.parse_args().window
+    DATA_FOLDER = str(C.DATA_DIR / f"ExtractedFeatures_{window}")
+    LABEL_FILE = os.path.join(DATA_FOLDER, "label.mat")
+    OUTPUT_PNG = C.REPO / "Analysis_Results" / f"session_drift_analysis_{window}.png"
+    np.random.seed(0)
     data = load_and_normalize_data()
     if data:
         X, y, sessions, subjects = data

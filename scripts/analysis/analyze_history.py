@@ -1,17 +1,32 @@
-import numpy as np
-import matplotlib
-try:
-    matplotlib.use('TkAgg')
-except Exception as e:
-    print(f"Warning: Could not set TkAgg backend: {e}")
+"""Learning dynamics of a run: confusion-matrix evolution and per-subject error over epochs.
 
-import matplotlib.pyplot as plt
-import seaborn as sns
-import os
+    python scripts/analysis/analyze_history.py --run_id 168 --model_type GCN --window_size 1s                 # session-holdout
+    python scripts/analysis/analyze_history.py --run_id 174 --model_type GCN --window_size 1s --mode sub_indep   # LOSO, all folds
+    python scripts/analysis/analyze_history.py --run_id 174 --model_type GCN --window_size 1s --mode sub_indep --subject 4
+
+    --mode sub_dep   session-holdout run (Attempt_<id>_Phase2)         [default]
+    --mode sub_indep LOSO run (Attempt_<id>_LOSO_Parallel); --subject all (default) or one id
+    --mode diagnostic legacy Results/Diagnostic/<name>; no such runs are on disk at the moment (untested)
+
+IMPORTANT -- what the curves are computed on. Since commit ce0981f the per-epoch predictions in
+evolution_history.npy are on the VALIDATION split (the data used to pick the checkpoint), while its
+`true_labels` are the held-out TEST labels. The validation labels are therefore rebuilt from the
+seeded split and PROVEN aligned (per-epoch accuracy must reproduce the logged val_acc); a fold that
+cannot be proven is skipped with the reason. The figures show validation behaviour, never test.
+
+Writes cm_evolution.png and error_heatmap.png next to each fold's evolution_history.npy.
+Run with the project venv (.venv).
+"""
 import argparse
-from sklearn.metrics import confusion_matrix
-from sklearn.manifold import TSNE
+import os
+
+import _common as C  # selects the Agg backend; must precede pyplot
+import matplotlib.pyplot as plt
+import numpy as np
 import scipy.io
+import seaborn as sns
+from sklearn.manifold import TSNE
+from sklearn.metrics import confusion_matrix
 
 
 def load_metadata(data_folder, label_file, is_binary=False):
@@ -75,119 +90,34 @@ def load_metadata(data_folder, label_file, is_binary=False):
     subjects = np.concatenate(subject_list, axis=0)
     return sessions, subjects
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--run_id', type=str, required=True, 
-                        help="Attempt ID (int) OR Folder Name (str) for Diagnostic runs")
-    parser.add_argument('--window_size', type=str, default='4s', choices=['1s', '4s'])
-    parser.add_argument('--model_type', type=str, default='GCN', choices=['GCN', 'DGCNN', 
-                                                                               'GraphSAGE', 'ADAPTIVE_DGCNN'], 
-                        help="Model type used for training (GCN, DGCNN, GraphSAGE, or ADAPTIVE_DGCNN)")
-    parser.add_argument('--mode', type=str, default='sub_dep', choices=['sub_dep', 'sub_indep', 'diagnostic'],
-                        help="Training mode: 'sub_dep', 'sub_indep', or 'diagnostic'")
-    args = parser.parse_args()
 
-    # --- PATH RESOLUTION LOGIC ---
-    if args.mode == 'diagnostic':
-        # Diagnostic runs are in Results/Diagnostic/{RUN_NAME}
-        # User can pass the full folder name as run_id, e.g., "BinaryDiag_GammaTrue_SessionHoldout"
-        base_results_dir = os.path.join("Results", "Diagnostic")
-        run_name = args.run_id # Treat run_id as the folder name directly
-        
-        # Check if user passed just an ID or full name
-        if not os.path.exists(os.path.join(base_results_dir, run_name)):
-             # Try finding it if they just passed "BinaryDiag" or similar
-             candidates = [d for d in os.listdir(base_results_dir) if args.run_id in d]
-             if candidates:
-                 run_name = candidates[0]
-                 print(f"Found matching diagnostic run: {run_name}")
-             else:
-                 print(f"Error: Could not find diagnostic run '{args.run_id}' in {base_results_dir}")
-                 return
-        else:
-            print(f"Error: Directory {base_results_dir} does not exist.")
-            return
-    else:
-        # Standard Logic
-        model_name = f"{args.model_type}_DE_{args.window_size}"
-        base_results_dir = os.path.join("Results", model_name)
-        
-        # Search for Attempt_{run_id}
-        run_prefix = f"Attempt_{args.run_id}"
-        found_dirs = []
-        if os.path.exists(base_results_dir):
-            found_dirs = [d for d in os.listdir(base_results_dir) 
-                          if d.startswith(run_prefix) and os.path.isdir(os.path.join(base_results_dir, d))]
-        
-        if not found_dirs:
-            print(f"Error: No run directory found starting with '{run_prefix}' in {base_results_dir}")
-            return
-        run_name = found_dirs[0]
-
-    print(f"Analyzing Run: {run_name}")
-    results_dir = os.path.join(base_results_dir, run_name)
-    history_file = os.path.join(results_dir, "evolution_history.npy")
-    
-    if not os.path.exists(history_file):
-        print(f"Error: File not found at {history_file}")
-        return
-
-    print(f"Loading history from {history_file}...")
-    data = np.load(history_file, allow_pickle=True).item()
-    preds_history = data['preds_history'] 
-    embeddings_history = data['embeddings_history'] 
-    y_true = data['true_labels']
+def analyze(results_dir, preds_history, y_true, test_subjects, split, title):
+    """Confusion-matrix evolution and (if subject ids are known) per-subject error over epochs."""
     y_true_arr = np.array(y_true)
-    
+
     # Determine Classes
     unique_classes = np.unique(y_true_arr)
     is_binary = (len(unique_classes) == 2)
     class_names = ['Neg', 'Neu'] if is_binary else ['Neg', 'Neu', 'Pos']
     print(f"Detected {len(unique_classes)} classes. Mode: {'Binary' if is_binary else '3-Class'}")
 
-    # Load Metadata
-    data_folder = f"Data/ExtractedFeatures_{args.window_size}"
-    label_file = os.path.join(data_folder, "label.mat")
-    
-    # Pass is_binary flag to filter metadata correctly
-    sessions, subjects = load_metadata(data_folder, label_file, is_binary=is_binary)
-    
-    # Filter metadata based on mode
-    test_subjects = None
-    if args.mode == 'sub_dep' or args.mode == 'diagnostic':
-        # Filter for Test Set (Session 3)
-        test_mask = (sessions == 3)
-        test_subjects = subjects[test_mask]
-    else:
-        # sub_indep logic...
-        try:
-            parts = run_name.split('_sub')
-            if len(parts) > 1:
-                test_sub_id = int(parts[-1])
-                test_mask = (subjects == test_sub_id)
-                test_subjects = subjects[test_mask]
-        except: pass
-
-    if test_subjects is not None:
-        if len(test_subjects) != len(y_true):
-            print(f"Warning: Metadata length mismatch ({len(test_subjects)} vs {len(y_true)}). Skipping subject-specific error analysis.")
-            test_subjects = None
-
     # --- 1. Confusion Matrix Evolution ---
     print("Generating Confusion Matrix Evolution...")
     epochs_to_plot = [0, 10, 20, 30, 40, 50, 56, 60, len(preds_history)-1]
-    epochs_to_plot = [e for e in epochs_to_plot if e < len(preds_history)]
-    
+    epochs_to_plot = sorted({e for e in epochs_to_plot if e < len(preds_history)})
+
     fig, axes = plt.subplots(1, len(epochs_to_plot), figsize=(20, 4))
     if len(epochs_to_plot) == 1: axes = [axes]
-    
+
     for i, epoch in enumerate(epochs_to_plot):
-        cm = confusion_matrix(y_true, preds_history[epoch])
+        cm = confusion_matrix(y_true, preds_history[epoch], labels=list(range(len(class_names))))
         sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', cbar=False, ax=axes[i],
                     xticklabels=class_names, yticklabels=class_names)
         axes[i].set_title(f"Epoch {epoch+1}")
+    fig.suptitle(f"{title} - confusion matrices on the {split} split", fontsize=10)
     plt.tight_layout()
     plt.savefig(os.path.join(results_dir, "cm_evolution.png"))
+    plt.close()
     print("Saved cm_evolution.png")
 
     # --- 2. Error Heatmap (Subject vs Epoch) ---
@@ -195,7 +125,7 @@ def main():
         print("Generating Error Heatmap...")
         unique_subs = np.unique(test_subjects)
         error_matrix = np.zeros((len(unique_subs), len(preds_history)))
-    
+
         for epoch_idx, preds in enumerate(preds_history):
             preds_arr = np.array(preds)
             errors = (preds_arr != y_true_arr)
@@ -206,10 +136,12 @@ def main():
 
         plt.figure(figsize=(15, max(4, len(unique_subs)*0.5)))
         sns.heatmap(error_matrix, cmap='Reds', xticklabels=10, yticklabels=unique_subs)
-        plt.title("Error Rate per Subject over Epochs")
+        plt.title(f"Error Rate per Subject over Epochs ({split} split)\n{title}")
         plt.xlabel("Epoch")
         plt.ylabel("Subject ID")
+        plt.tight_layout()
         plt.savefig(os.path.join(results_dir, "error_heatmap.png"))
+        plt.close()
         print("Saved error_heatmap.png")
 
     # # --- 3. t-SNE Clustering Evolution ---
@@ -240,6 +172,86 @@ def main():
         # plt.tight_layout()
         # plt.savefig(os.path.join(results_dir, "tsne_evolution.png"))
         # plt.show()
+
+def analyze_run(run, folds):
+    """Standard (non-diagnostic) runs: rebuild + verify the validation labels, then plot."""
+    setup = C.read_setup(run)
+    for fold in folds:
+        tag = f"{run.label()}" + (f" fold {fold}" if fold is not None else "")
+        ev, hist = C.load_evolution(run, fold), C.load_history(run, fold)
+        if ev is None or hist is None:
+            print(f"[{tag}] no evolution_history.npy / training_history.npy (run with --no_evolution?); skipped")
+            continue
+        try:
+            labels, subjects, split = C.evolution_labels(run, fold, ev, hist, setup)
+        except ValueError as e:
+            print(f"[{tag}] skipped: {e}")
+            continue
+        print(f"[{tag}] {len(ev['preds_history'])} epochs, {split} split ({len(labels)} samples) -- alignment verified")
+        analyze(run.part(run.results, fold), ev['preds_history'], labels, subjects, split, tag)
+
+
+def analyze_diagnostic(args):
+    """Legacy binary-diagnostic runs under Results/Diagnostic (preds and labels on the same split)."""
+    base_results_dir = os.path.join(str(C.RESULTS), "Diagnostic")
+    if not os.path.isdir(base_results_dir):
+        raise SystemExit(f"{C.rel(base_results_dir)} does not exist: no diagnostic runs on disk.")
+    run_name = args.run_id
+    if not os.path.exists(os.path.join(base_results_dir, run_name)):
+        candidates = [d for d in os.listdir(base_results_dir) if args.run_id in d]
+        if not candidates:
+            raise SystemExit(f"Could not find diagnostic run '{args.run_id}' in {C.rel(base_results_dir)}")
+        run_name = candidates[0]
+        print(f"Found matching diagnostic run: {run_name}")
+    results_dir = os.path.join(base_results_dir, run_name)
+    history_file = os.path.join(results_dir, "evolution_history.npy")
+    if not os.path.exists(history_file):
+        raise SystemExit(f"File not found at {C.rel(history_file)}")
+    data = np.load(history_file, allow_pickle=True).item()
+    if len(data['preds_history'][0]) != len(data['true_labels']):
+        raise SystemExit("preds_history and true_labels differ in length (validation-split layout); "
+                         "diagnostic mode only supports the legacy same-split layout.")
+    is_binary = len(np.unique(data['true_labels'])) == 2
+    data_folder = str(C.DATA_DIR / f"ExtractedFeatures_{args.window_size}")
+    sessions, subjects = load_metadata(data_folder, os.path.join(data_folder, "label.mat"), is_binary=is_binary)
+    test_subjects = subjects[sessions == 3] if sessions is not None else None
+    if test_subjects is not None and len(test_subjects) != len(data['true_labels']):
+        print(f"Warning: Metadata length mismatch ({len(test_subjects)} vs {len(data['true_labels'])}). "
+              "Skipping subject-specific error analysis.")
+        test_subjects = None
+    analyze(results_dir, data['preds_history'], data['true_labels'], test_subjects,
+            "test (legacy layout)", f"Diagnostic/{run_name}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--run_id', type=str, required=True,
+                        help="Attempt ID (int) OR Folder Name (str) for Diagnostic runs")
+    parser.add_argument('--window_size', type=str, default='4s', choices=['1s', '4s'])
+    parser.add_argument('--model_type', type=str, default='GCN', choices=['GCN', 'DGCNN',
+                                                                               'GraphSAGE', 'ADAPTIVE_DGCNN'],
+                        help="Model type used for training (GCN, DGCNN, GraphSAGE, or ADAPTIVE_DGCNN)")
+    parser.add_argument('--mode', type=str, default='sub_dep', choices=['sub_dep', 'sub_indep', 'diagnostic'],
+                        help="'sub_dep' (session-holdout), 'sub_indep' (LOSO) or 'diagnostic' (legacy)")
+    parser.add_argument('--subject', default='all', help="LOSO only: 'all' (default) or one subject id")
+    args = parser.parse_args()
+
+    if args.mode == 'diagnostic':
+        analyze_diagnostic(args)
+        return
+
+    kind = "loso" if args.mode == 'sub_indep' else "session_holdout"
+    run = C.resolve_run(args.run_id, model=f"{args.model_type}_DE_{args.window_size}", kinds=(kind,))
+    if kind == "loso":
+        finished = run.folds()
+        folds = finished if args.subject == 'all' else [int(args.subject)]
+        missing = [f for f in folds if f not in finished]
+        if missing or not folds:
+            raise SystemExit(f"No finished fold {missing or args.subject} in {run.label()}")
+    else:
+        folds = [None]
+    analyze_run(run, folds)
+
 
 if __name__ == "__main__":
     main()

@@ -31,6 +31,20 @@ ARM_LABEL = {"train_only": "training-subject statistics",
              "causal": "causal running statistics"}
 
 
+CRITERION_RULE = {"accuracy": "best_val_acc", "loss": "best_val_loss"}
+
+
+def engine_rule_matches(sel: dict[str, int], acc_by_rule: dict[str, float], f: dict) -> bool:
+    """QC: the engine's reported score equals the rule its own selection_criterion names.
+
+    A fold file with no recorded criterion (written before 2026-09-18) fails the check
+    instead of being assumed to be accuracy-selected.
+    """
+    rule = CRITERION_RULE.get(f.get("selection_criterion"))
+    return (rule is not None and abs(acc_by_rule[rule] - f["acc"]) < 1e-6
+            and sel[rule] + 1 == f["best_epoch"] and not f["leaky_selection"])
+
+
 def select(hist: dict) -> dict[str, int]:
     """0-based epoch chosen by each rule from one fold's trajectory."""
     va, vl, ho = map(np.asarray, (hist["val_acc"], hist["val_loss"], hist["heldout_acc"]))
@@ -70,10 +84,7 @@ def load(root: Path):
                         for g in (1, 2, 3):
                             S[k - 1, j, g - 1] = h["heldout_acc_by_group"][g][sel[r]]
                         epochs[r].append(sel[r] + 1)
-                    # QC: the engine's own reported score is the best-val-acc rule.
-                    qc.append(abs(A[k - 1, RULES.index("best_val_acc")] - f["acc"]) < 1e-6
-                              and sel["best_val_acc"] + 1 == f["best_epoch"]
-                              and not f["leaky_selection"])
+                    qc.append(engine_rule_matches(sel, dict(zip(RULES, A[k - 1])), f))
                     t = np.asarray(f["true"])
                     chance.append(100.0 * np.bincount(t).max() / len(t))
                 acc.setdefault(a, {}).setdefault(n, {})[s] = A
@@ -177,14 +188,14 @@ def main():
     res = {"generated": time.strftime("%Y-%m-%d %H:%M"), "status": status,
            "seeds_used": common, "grouping": "LOSO, held-out subject = test fold; 2 training "
            "subjects per fold for validation", "n_subjects": N_SUBJECTS,
-           "qc_engine_score_equals_best_val_acc_rule": f"{sum(qc)}/{len(qc)}",
+           "qc_engine_score_equals_selected_rule": f"{sum(qc)}/{len(qc)}",
            "chance_majority_class_pct": {"mean": float(np.mean(chance)) if chance else None,
                                          "max": float(np.max(chance)) if chance else None},
            "selected_epoch_median": {r: float(np.median(v)) if v else None
                                      for r, v in epochs.items()}}
     lines = [f"# INQ-001 RQ grid - results ({status})", "",
              f"Generated {res['generated']} by `scripts/experiments/rq_analyse.py`. Aggregates only.",
-             f"Seeds used: {common}. QC (engine score == best-val-acc rule): {res['qc_engine_score_equals_best_val_acc_rule']}.",
+             f"Seeds used: {common}. QC (engine score == the rule its selection_criterion names): {res['qc_engine_score_equals_selected_rule']}.",
              ""]
     if not common:
         out.mkdir(parents=True, exist_ok=True)
