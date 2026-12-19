@@ -140,7 +140,7 @@ BCI-DELTA.ipynb
 
 # ---------------------------------------------------------------------------
 # Pre-restructure leftovers at repo root, superseded by src/eeg_gnn/, scripts/,
-# and docs/ (see d9f6d20). Kept locally, not part of the current codebase.
+# and docs/ (see 4fe78f2). Kept locally, not part of the current codebase.
 # ---------------------------------------------------------------------------
 /Models/
 /Description/

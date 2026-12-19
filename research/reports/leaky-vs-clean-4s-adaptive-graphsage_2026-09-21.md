@@ -10,10 +10,10 @@ Figures are in [4s-leaky-vs-clean_figures/](4s-leaky-vs-clean_figures/). If this
 transductive-normalised and offline). Recognised by `selection_criterion: loss` in `training_setup.txt`. Eight attempts: 140 (Session-Holdout,
 Adaptive), 145 and 148 (LOSO, Adaptive), 146 and 147 (LOSO, GraphSAGE), 149, 150, 151 (Session-Holdout, GraphSAGE).
 
-**Leaky** = test-selected: the legacy engine evaluated the held-out data every epoch and kept the best epoch (commit `ce0981f`'s message; VERIFIED in
+**Leaky** = test-selected: the legacy engine evaluated the held-out data every epoch and kept the best epoch (commit `cb6f055`'s message; VERIFIED in
 `utils/training_utils.py` and in the pre-fix package engine). It also has no early stopping (its `train_model_with_interrupt` has no `patience`
 argument; VERIFIED), so leaky runs trained all their epochs. Twenty-seven attempts: 9 + 3 Adaptive, 10 + 5 GraphSAGE. Only Attempts 63 and 64 (plots
-only) are still on disk; the rest were recovered from git, from the parent of commit `f6cab07`, which pruned them
+only) are still on disk; the rest were recovered from git, from the parent of commit `da60517`, which pruned them
 (`Errors/*/classification_report.txt`, `FINAL_EXTENDED_REPORT.txt`, plots). `DGCNN_DE_4s` Attempt 10 is excluded: it is a different model.
 
 **Same-model rule.** A model name is not a model: the class body was compared across commits, ignoring comments and blank lines (VERIFIED by diff).

@@ -144,7 +144,7 @@ observations and one verified in-paper search, not a survey of read papers.
 These are actions on the user's own code, not a summary of the literature.
 
 1. **Do not re-report the README's headline numbers until the re-measurement lands.**
-   They come from pre-`ce0981f` runs, when model selection happened on the held-out
+   They come from pre-`cb6f055` runs, when model selection happened on the held-out
    subject. The fix is in the package — `src/eeg_gnn/train.py` carves LOSO validation
    subjects from the training pool and `src/eeg_gnn/training/engine.py` selects the
    checkpoint on that split — but the published numbers predate it.

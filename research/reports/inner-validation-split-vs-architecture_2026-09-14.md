@@ -271,7 +271,7 @@ from quotes already on the cards.
 
 | Number | What is wrong now | What it must say |
 |---|---|---|
-| README LOSO accuracies (GCN_DE 82.3, Adaptive_DGCNN 77.5, GraphSAGE 76.9) | pre-`ce0981f` test-set selection (already marked); **and** test-subject normalisation statistics, not previously flagged | offline, transductive-normalisation, pending re-measurement |
+| README LOSO accuracies (GCN_DE 82.3, Adaptive_DGCNN 77.5, GraphSAGE 76.9) | pre-`cb6f055` test-set selection (already marked); **and** test-subject normalisation statistics, not previously flagged | offline, transductive-normalisation, pending re-measurement |
 | Any comparison of this repo's LOSO to "SOTA SEED 90–93%" | the SOTA rows are transductive (RGNN, BiHDM, PAP-0008) and silent on selection | not a like-for-like gap (§4.6) |
 
 **Research design**

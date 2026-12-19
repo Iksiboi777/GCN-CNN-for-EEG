@@ -102,7 +102,7 @@ input gains*: neither reports test results. `visualize_loso_results.py` is LOSO-
   `PARTIAL k/15` and is not a valid LOSO score. A missing report is *missing*, not 0.
 - **Offline, and transductively normalised when `norm=full_session`.** Every held-out subject is z-scored
   with its own full-session statistics, so these are upper bounds, not online claims. The report says so.
-- **The per-epoch curves are on the validation split, not the test subject.** Since commit `ce0981f`,
+- **The per-epoch curves are on the validation split, not the test subject.** Since commit `cb6f055`,
   `evolution_history.npy` holds predictions on the inner-validation split while its `true_labels` are the
   held-out test labels. The diagnostics rebuild the validation labels from the seeded split and check
   that they reproduce the logged `val_acc`; a fold that cannot be proven aligned is skipped with the reason.

@@ -405,7 +405,7 @@ The per-entry ruling is the phase-8 table at the end of `logs/contradictions.md`
 
 | Number | What is wrong now | What it must say |
 |---|---|---|
-| README LOSO accuracies (GCN_DE 82.3, Adaptive_DGCNN 77.5, GraphSAGE 76.9) | pre-`ce0981f` test-set selection (already marked); **and** test-subject normalisation statistics, not previously flagged | offline, transductive-normalisation, pending re-measurement |
+| README LOSO accuracies (GCN_DE 82.3, Adaptive_DGCNN 77.5, GraphSAGE 76.9) | pre-`cb6f055` test-set selection (already marked); **and** test-subject normalisation statistics, not previously flagged | offline, transductive-normalisation, pending re-measurement |
 | Any comparison of this repo's LOSO to "SOTA SEED 90–93%" | the SOTA rows are transductive (RGNN, BiHDM, PAP-0008) and silent on selection | not a like-for-like gap (§4.6) |
 
 **Research design**
@@ -525,7 +525,7 @@ rule. It shows two things: the oracle margin over clean rules on this pipeline i
 (subject-dependent, one architecture), and for Adaptive_DGCNN the validation-loss rule picks epoch 12 while held-out
 accuracy keeps rising to epoch 32.
 
-**Size of the fixed leak (INFERRED):** the oracle rule is what the pre-`ce0981f` code did, so the leak on these runs is
+**Size of the fixed leak (INFERRED):** the oracle rule is what the pre-`cb6f055` code did, so the leak on these runs is
 2.49 points (GCN_DE) and 4.05 (Adaptive_DGCNN). The README's pre-fix figures (82.3 and 77.5) sit 1.3 and 0.6 above the oracle
 values, which fits that reading; no pre-fix trajectories exist to confirm it.
 

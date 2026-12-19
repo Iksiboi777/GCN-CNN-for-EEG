@@ -8,7 +8,7 @@
     --mode sub_indep LOSO run (Attempt_<id>_LOSO_Parallel); --subject all (default) or one id
     --mode diagnostic legacy Results/Diagnostic/<name>; no such runs are on disk at the moment (untested)
 
-IMPORTANT -- what the curves are computed on. Since commit ce0981f the per-epoch predictions in
+IMPORTANT -- what the curves are computed on. Since commit cb6f055 the per-epoch predictions in
 evolution_history.npy are on the VALIDATION split (the data used to pick the checkpoint), while its
 `true_labels` are the held-out TEST labels. The validation labels are therefore rebuilt from the
 seeded split and PROVEN aligned (per-epoch accuracy must reproduce the logged val_acc); a fold that

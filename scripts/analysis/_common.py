@@ -283,7 +283,7 @@ def validation_mask(run: Run, setup: dict, bundle, fold: int | None = None) -> n
 def evolution_labels(run: Run, fold: int | None, ev: dict, hist: dict, setup: dict):
     """Labels (and subject ids) that ``ev['preds_history']`` was evaluated against.
 
-    Since ``ce0981f`` the per-epoch predictions are on the VALIDATION split, while
+    Since ``cb6f055`` the per-epoch predictions are on the VALIDATION split, while
     ``ev['true_labels']`` holds the held-out TEST labels -- different length, different
     samples. The validation labels are rebuilt from the seeded split, then PROVEN aligned:
     per-epoch accuracy against them must reproduce ``hist['val_acc']``. Raises ValueError if
